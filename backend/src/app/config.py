@@ -34,6 +34,16 @@ class Settings(BaseSettings):
         # catch CRED.TELECOM / CRED.UTILITY / CRED.GIFTCARD — bills you *pay through*
         # CRED, which are ordinary spend, not a card being settled.
     ]
+    # Tax payments — income tax / advance tax / TDS challans. Real money out, but
+    # not consumption: one year-end challan dwarfs a normal month of spend, so it
+    # gets its own bucket instead of swamping the category charts.
+    tax_keywords: list[str] = [
+        "INCOMETAX", "INCOME TAX", "ADVANCE TAX", "SELF ASSESSMENT TAX",
+        # CBDT is the tax board itself — its challans narrate as "CBDT/BANK REFERENCE…"
+        "CBDT", "TAXPAY", "TAX PAYMENT",
+        # legacy challan form codes still used by some netbanking rails
+        "ITNS280", "ITNS 280", "ITNS281", "ITNS 281",
+    ]
     # Poker settlements — money in/out of a private game, neither spend nor income
     # (tagged into the "poker" bucket, excluded from spend/income). Counterparty names
     # are personal, so they live in config/.env (gitignored), NOT here — set

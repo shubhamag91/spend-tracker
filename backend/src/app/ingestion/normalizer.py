@@ -6,6 +6,7 @@ from app.utils.dedup import row_hash as compute_row_hash
 from app.utils.transfers import is_internal_transfer
 from app.utils.investments import is_investment, investment_keywords
 from app.utils.card_payments import is_card_payment
+from app.utils.taxes import is_tax
 from app.config import settings
 
 # Parser SOURCE_NAMEs that come from a credit-card statement (not a bank account).
@@ -60,6 +61,10 @@ def normalize_and_insert(
             or (is_card_source and raw.transaction_type == "credit")
         )
 
+        # Tax challans: money out, but not consumption. Bucketed like card bills so a
+        # single year-end payment doesn't swamp the month's category totals.
+        tax = raw.transaction_type == "debit" and is_tax(raw.description)
+
         txn = Transaction(
             date=raw.date,
             amount=raw.amount,
@@ -73,6 +78,7 @@ def normalize_and_insert(
             is_internal_transfer=internal,
             is_investment=investment,
             is_card_payment=card_payment,
+            is_tax=tax,
             bucket=bucket,
             file_hash=file_hash,
             row_hash=rh,

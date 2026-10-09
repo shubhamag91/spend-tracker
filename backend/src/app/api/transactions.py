@@ -28,7 +28,7 @@ def list_transactions(
     end_date: Optional[date] = None,
     category_id: Optional[int] = None,
     transaction_type: Optional[str] = Query(None, pattern="^(debit|credit)$"),
-    kind: Optional[str] = Query(None, pattern="^(spend|income|investment|transfer|poker)$"),
+    kind: Optional[str] = Query(None, pattern="^(spend|income|investment|transfer|poker|tax)$"),
     is_investment: Optional[bool] = None,
     investment_platform: Optional[str] = None,   # filter by platform label (matches any of its keywords)
     search: Optional[str] = None,
@@ -49,12 +49,16 @@ def list_transactions(
         q = q.filter(Transaction.category_id == category_id)
     if transaction_type:
         q = q.filter(Transaction.transaction_type == transaction_type)
-    if kind == "spend":       # real consumption: debits that aren't investments/transfers/card-bills
+    if kind == "spend":       # real consumption: debits that aren't investments/transfers/card-bills/tax
         q = q.filter(Transaction.transaction_type == "debit", Transaction.is_investment == False,
-                     Transaction.is_internal_transfer == False, Transaction.is_card_payment == False)
+                     Transaction.is_internal_transfer == False, Transaction.is_card_payment == False,
+                     Transaction.is_tax == False)
     elif kind == "income":    # real income: credits, same exclusions
         q = q.filter(Transaction.transaction_type == "credit", Transaction.is_investment == False,
-                     Transaction.is_internal_transfer == False, Transaction.is_card_payment == False)
+                     Transaction.is_internal_transfer == False, Transaction.is_card_payment == False,
+                     Transaction.is_tax == False)
+    elif kind == "tax":       # tax challans, pulled out of spend but still listable
+        q = q.filter(Transaction.is_tax == True)
     elif kind == "investment":
         q = q.filter(Transaction.is_investment == True)
     elif kind == "transfer":   # auto + manually-marked transfers, but not poker
@@ -162,6 +166,7 @@ def set_poker(txn_id: int, is_poker: bool = Query(...), db: Session = Depends(ge
     db.commit()
     db.refresh(txn)
     return txn
+
 
 
 @router.patch("/{txn_id}/category", response_model=TransactionOut)

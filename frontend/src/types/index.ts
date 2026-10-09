@@ -36,6 +36,7 @@ export interface Transaction {
   is_internal_transfer: boolean;
   is_investment: boolean;
   is_card_payment: boolean;
+  is_tax: boolean;
   bucket: string | null;
   created_at: string;
   category: { id: number; name: string; color: string } | null;
@@ -143,6 +144,8 @@ export interface WalletSummary {
   other_in: number;
   invested: number;
   spent: number;
+  card_bills: number;
+  taxes: number;
   unspent: number;
   spend_txns: number;
 }

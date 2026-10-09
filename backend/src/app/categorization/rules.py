@@ -49,6 +49,16 @@ DEFAULT_CATEGORIES = [
         "keywords": ["salon", "spa", "haircut", "gym", "fitness", "cult.fit", "urban clap", "urbancompany"],
     },
     {
+        "name": "Rent & Housing",
+        "color": "#0ea5e9",
+        # Rent is usually a bare NEFT/UPI to a landlord's personal name, which can't be
+        # guessed generically — add that name as a keyword on this category in the app
+        # (it's personal data, so it stays in the DB, not in source). Keywords here are
+        # only the phrases banks actually narrate. Note "rent" alone is NOT safe: the
+        # matcher is a substring test, so it would swallow CURRENT, PARENT, RENTICKLE…
+        "keywords": ["house rent", "flat rent", "rent payment", "landlord", "society maintenance", "maintenance charges"],
+    },
+    {
         "name": "Education",
         "color": "#8b5cf6",
         "keywords": ["udemy", "coursera", "byju", "unacademy", "book", "stationery", "school fee", "college fee", "tuition"],

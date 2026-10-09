@@ -28,9 +28,21 @@ def _mode_acct(mode, account_id):
     return conds
 
 
+# Flags that take a row out of real spend / income: money moved between the holder's
+# own accounts, money moved into investments, a card bill being settled, and tax
+# challans. Kept in one place so a new exclusion can't be missed at one call site —
+# spread into any spend/income .filter(*_NOT_SPEND, …).
+_NOT_SPEND = (
+    Transaction.is_internal_transfer == False,
+    Transaction.is_investment == False,
+    Transaction.is_card_payment == False,
+    Transaction.is_tax == False,
+)
+
+
 def _base_debit_query(db, mode, account_id, start_date, end_date):
     q = db.query(Transaction).filter(
-        *_mode_acct(mode, account_id), Transaction.is_internal_transfer == False, Transaction.is_investment == False, Transaction.is_card_payment == False,
+        *_mode_acct(mode, account_id), *_NOT_SPEND,
         Transaction.transaction_type == "debit",
     )
     if start_date:
@@ -53,7 +65,7 @@ def summary(
     count = q.count()
 
     # Credits (income/deposits)
-    cq = db.query(Transaction).filter(*_mode_acct(mode, account_id), Transaction.is_internal_transfer == False, Transaction.is_investment == False, Transaction.is_card_payment == False, Transaction.transaction_type == "credit")
+    cq = db.query(Transaction).filter(*_mode_acct(mode, account_id), *_NOT_SPEND, Transaction.transaction_type == "credit")
     if start_date:
         cq = cq.filter(Transaction.date >= start_date)
     if end_date:
@@ -66,7 +78,7 @@ def summary(
     elif count > 0:
         result = db.query(
             func.min(Transaction.date), func.max(Transaction.date)
-        ).filter(*_mode_acct(mode, account_id), Transaction.is_internal_transfer == False, Transaction.is_investment == False, Transaction.is_card_payment == False, Transaction.transaction_type == "debit").first()
+        ).filter(*_mode_acct(mode, account_id), *_NOT_SPEND, Transaction.transaction_type == "debit").first()
         if result and result[0] and result[1]:
             days = max(1, (result[1] - result[0]).days + 1)
 
@@ -99,7 +111,7 @@ def by_day(
     db: Session = Depends(get_db),
 ):
     q = db.query(Transaction.date, func.sum(Transaction.amount).label("total")).filter(
-        *_mode_acct(mode, account_id), Transaction.is_internal_transfer == False, Transaction.is_investment == False, Transaction.is_card_payment == False, Transaction.transaction_type == "debit"
+        *_mode_acct(mode, account_id), *_NOT_SPEND, Transaction.transaction_type == "debit"
     )
     if start_date:
         q = q.filter(Transaction.date >= start_date)
@@ -120,7 +132,7 @@ def by_week(
     q = db.query(
         func.strftime("%Y-W%W", Transaction.date).label("week"),
         func.sum(Transaction.amount).label("total"),
-    ).filter(*_mode_acct(mode, account_id), Transaction.is_internal_transfer == False, Transaction.is_investment == False, Transaction.is_card_payment == False, Transaction.transaction_type == "debit")
+    ).filter(*_mode_acct(mode, account_id), *_NOT_SPEND, Transaction.transaction_type == "debit")
     if start_date:
         q = q.filter(Transaction.date >= start_date)
     if end_date:
@@ -140,7 +152,7 @@ def by_month(
     q = db.query(
         func.strftime("%Y-%m", Transaction.date).label("month"),
         func.sum(Transaction.amount).label("total"),
-    ).filter(*_mode_acct(mode, account_id), Transaction.is_internal_transfer == False, Transaction.is_investment == False, Transaction.is_card_payment == False, Transaction.transaction_type == "debit")
+    ).filter(*_mode_acct(mode, account_id), *_NOT_SPEND, Transaction.transaction_type == "debit")
     if start_date:
         q = q.filter(Transaction.date >= start_date)
     if end_date:
@@ -160,7 +172,7 @@ def by_year(
             func.strftime("%Y", Transaction.date).label("year"),
             func.sum(Transaction.amount).label("total"),
         )
-        .filter(*_mode_acct(mode, account_id), Transaction.is_internal_transfer == False, Transaction.is_investment == False, Transaction.is_card_payment == False, Transaction.transaction_type == "debit")
+        .filter(*_mode_acct(mode, account_id), *_NOT_SPEND, Transaction.transaction_type == "debit")
         .group_by("year")
         .order_by("year")
         .all()
@@ -181,7 +193,7 @@ def by_category(
         Category.color,
         func.sum(Transaction.amount).label("total"),
     ).join(Transaction, Transaction.category_id == Category.id).filter(
-        *_mode_acct(mode, account_id), Transaction.is_internal_transfer == False, Transaction.is_investment == False, Transaction.is_card_payment == False, Transaction.transaction_type == "debit"
+        *_mode_acct(mode, account_id), *_NOT_SPEND, Transaction.transaction_type == "debit"
     )
     if start_date:
         q = q.filter(Transaction.date >= start_date)
@@ -215,7 +227,7 @@ def insights(
     cat_rows = (
         db.query(Category.name, func.sum(Transaction.amount).label("total"))
         .join(Transaction, Transaction.category_id == Category.id)
-        .filter(*_mode_acct(mode, account_id), Transaction.is_internal_transfer == False, Transaction.is_investment == False, Transaction.is_card_payment == False, Transaction.transaction_type == "debit")
+        .filter(*_mode_acct(mode, account_id), *_NOT_SPEND, Transaction.transaction_type == "debit")
     )
     if start_date:
         cat_rows = cat_rows.filter(Transaction.date >= start_date)
@@ -250,7 +262,7 @@ def insights(
 
     # --- credits / income ---
     cq = db.query(func.coalesce(func.sum(Transaction.amount), 0.0), func.count(Transaction.id)).filter(
-        *_mode_acct(mode, account_id), Transaction.is_internal_transfer == False, Transaction.is_investment == False, Transaction.is_card_payment == False, Transaction.transaction_type == "credit"
+        *_mode_acct(mode, account_id), *_NOT_SPEND, Transaction.transaction_type == "credit"
     )
     if start_date:
         cq = cq.filter(Transaction.date >= start_date)
@@ -278,7 +290,7 @@ def insights(
     # --- high frequency small spend ---
     freq_q = (
         db.query(Transaction.date, func.count(Transaction.id).label("cnt"), func.sum(Transaction.amount).label("total"))
-        .filter(*_mode_acct(mode, account_id), Transaction.is_internal_transfer == False, Transaction.is_investment == False, Transaction.is_card_payment == False, Transaction.transaction_type == "debit", Transaction.amount < 200)
+        .filter(*_mode_acct(mode, account_id), *_NOT_SPEND, Transaction.transaction_type == "debit", Transaction.amount < 200)
     )
     if start_date:
         freq_q = freq_q.filter(Transaction.date >= start_date)
@@ -321,7 +333,7 @@ def weekly_velocity(
 ):
     rows = (
         db.query(Transaction.date, Transaction.amount)
-        .filter(*_mode_acct(mode, account_id), Transaction.is_internal_transfer == False, Transaction.is_investment == False, Transaction.is_card_payment == False, Transaction.transaction_type == "debit")
+        .filter(*_mode_acct(mode, account_id), *_NOT_SPEND, Transaction.transaction_type == "debit")
     )
     if start_date:
         rows = rows.filter(Transaction.date >= start_date)
@@ -359,7 +371,7 @@ def heatmap(
 ):
     rows = (
         db.query(Transaction.date, Transaction.amount)
-        .filter(*_mode_acct(mode, account_id), Transaction.is_internal_transfer == False, Transaction.is_investment == False, Transaction.is_card_payment == False, Transaction.transaction_type == "debit")
+        .filter(*_mode_acct(mode, account_id), *_NOT_SPEND, Transaction.transaction_type == "debit")
         .all()
     )
     if not rows:
@@ -401,7 +413,7 @@ def top_merchants(
             func.count(Transaction.id).label("cnt"),
         )
         .outerjoin(Category, Transaction.category_id == Category.id)
-        .filter(*_mode_acct(mode, account_id), Transaction.is_internal_transfer == False, Transaction.is_investment == False, Transaction.is_card_payment == False, Transaction.transaction_type == "debit")
+        .filter(*_mode_acct(mode, account_id), *_NOT_SPEND, Transaction.transaction_type == "debit")
     )
     if start_date:
         q = q.filter(Transaction.date >= start_date)
@@ -457,9 +469,7 @@ def recurring(
         .outerjoin(Category, Transaction.category_id == Category.id)
         .filter(
             *_mode_acct(mode, account_id),
-            Transaction.is_internal_transfer == False,
-            Transaction.is_investment == False,
-            Transaction.is_card_payment == False,
+            *_NOT_SPEND,
             Transaction.transaction_type == "debit",
         )
         .all()
@@ -527,7 +537,7 @@ def income_monthly(
             func.strftime("%Y-%m", Transaction.date).label("month"),
             func.sum(Transaction.amount).label("total"),
         )
-        .filter(*_mode_acct(mode, account_id), Transaction.is_internal_transfer == False, Transaction.is_investment == False, Transaction.is_card_payment == False, Transaction.transaction_type == "credit")
+        .filter(*_mode_acct(mode, account_id), *_NOT_SPEND, Transaction.transaction_type == "credit")
         .group_by("month")
         .order_by("month")
         .all()
@@ -554,7 +564,7 @@ def income_sources(
 ):
     q = (
         db.query(Transaction.description, func.sum(Transaction.amount).label("total"))
-        .filter(*_mode_acct(mode, account_id), Transaction.is_internal_transfer == False, Transaction.is_investment == False, Transaction.is_card_payment == False, Transaction.transaction_type == "credit")
+        .filter(*_mode_acct(mode, account_id), *_NOT_SPEND, Transaction.transaction_type == "credit")
     )
     if start_date:
         q = q.filter(Transaction.date >= start_date)
@@ -596,7 +606,7 @@ def savings_trajectory(
             func.strftime("%Y-%m", Transaction.date).label("month"),
             func.sum(Transaction.amount).label("total"),
         )
-        .filter(*_mode_acct(mode, account_id), Transaction.is_internal_transfer == False, Transaction.is_investment == False, Transaction.is_card_payment == False, Transaction.transaction_type == "credit")
+        .filter(*_mode_acct(mode, account_id), *_NOT_SPEND, Transaction.transaction_type == "credit")
         .group_by("month").order_by("month").all()
     )
     spend_rows = (
@@ -604,7 +614,7 @@ def savings_trajectory(
             func.strftime("%Y-%m", Transaction.date).label("month"),
             func.sum(Transaction.amount).label("total"),
         )
-        .filter(*_mode_acct(mode, account_id), Transaction.is_internal_transfer == False, Transaction.is_investment == False, Transaction.is_card_payment == False, Transaction.transaction_type == "debit")
+        .filter(*_mode_acct(mode, account_id), *_NOT_SPEND, Transaction.transaction_type == "debit")
         .group_by("month").order_by("month").all()
     )
     income_map = {r.month: float(r.total) for r in income_rows}
@@ -653,12 +663,11 @@ def wallet(
                               Transaction.is_internal_transfer == True, Transaction.is_investment == False))
     invested = _sum(base.filter(Transaction.transaction_type == "debit", Transaction.is_investment == True))
     card_bills = _sum(base.filter(Transaction.transaction_type == "debit", Transaction.is_card_payment == True))
+    taxes = _sum(base.filter(Transaction.transaction_type == "debit", Transaction.is_tax == True))
 
     spend_q = _filtered(base.filter(
         Transaction.transaction_type == "debit",
-        Transaction.is_investment == False,
-        Transaction.is_internal_transfer == False,
-        Transaction.is_card_payment == False,
+        *_NOT_SPEND,
     ))
     spent = float(spend_q.with_entities(func.coalesce(func.sum(Transaction.amount), 0.0)).scalar())
     spend_txns = spend_q.count()
@@ -670,6 +679,7 @@ def wallet(
         invested=round(invested, 2),
         spent=round(spent, 2),
         card_bills=round(card_bills, 2),
-        unspent=round(loaded - invested - spent - card_bills, 2),
+        taxes=round(taxes, 2),
+        unspent=round(loaded - invested - spent - card_bills - taxes, 2),
         spend_txns=spend_txns,
     )

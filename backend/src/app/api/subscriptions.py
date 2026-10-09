@@ -109,6 +109,7 @@ def subscriptions_summary(
         Transaction.is_internal_transfer == False,
         Transaction.is_investment == False,
         Transaction.is_card_payment == False,
+        Transaction.is_tax == False,
     ]
     if account_id is not None:
         base.append(Transaction.account_id == account_id)
@@ -216,6 +217,7 @@ def subscriptions_monthly(
         Transaction.data_mode == mode, Transaction.transaction_type == "debit",
         Transaction.is_internal_transfer == False, Transaction.is_investment == False,
         Transaction.is_card_payment == False,
+        Transaction.is_tax == False,
     ]
     if account_id is not None:
         base.append(Transaction.account_id == account_id)

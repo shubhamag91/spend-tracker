@@ -736,3 +736,48 @@ def test_accounts_status(client):
     assert status["HDFC"]["transaction_count"] == 2
     # an account with no transactions still appears, with null date
     assert status["Amex"]["latest_transaction_date"] is None and status["Amex"]["transaction_count"] == 0
+
+
+def test_tax_challans_excluded_from_spend(client):
+    """A tax payment is real money out but not consumption: it must be flagged,
+    kept out of spend totals, and still reachable via kind=tax."""
+    from datetime import date
+    from app.ingestion.base import RawTransaction
+    from app.ingestion.normalizer import normalize_and_insert
+    from app.models.transaction import Transaction
+    db = TestingSession()
+    raws = [
+        RawTransaction(date(2026, 7, 31), 363557.0, "debit", "K4UHK4UIAB525PGTCU/PAYUINCOMETAX", "xls"),
+        RawTransaction(date(2026, 7, 30), 26326.0, "debit", "CBDT/BANK REFERENCE NO:K25041/CIN NO:2502100", "xls"),
+        RawTransaction(date(2026, 7, 15), 500.0, "debit", "SWIGGY BANGALORE", "xls"),
+    ]
+    inserted, _ = normalize_and_insert(raws, db, "fh_tax", "real", account_id=None)
+    db.commit()
+    assert inserted == 3
+
+    taxes = db.query(Transaction).filter(Transaction.is_tax == True).all()
+    assert {t.amount for t in taxes} == {363557.0, 26326.0}
+    db.close()
+
+    # the ordinary charge is spend; the two challans are not
+    spend = client.get("/api/transactions?mode=real&kind=spend&page_size=100").json()
+    assert all(not t["is_tax"] for t in spend["items"])
+    assert 363557.0 not in [t["amount"] for t in spend["items"]]
+
+    tax_rows = client.get("/api/transactions?mode=real&kind=tax&page_size=100").json()
+    assert {t["amount"] for t in tax_rows["items"]} == {363557.0, 26326.0}
+
+
+def test_bare_rent_substring_does_not_miscategorise(client):
+    """The categoriser is a substring test, so "rent" alone would swallow
+    RENTICKLE / CURRENT / PARENT. The seeded keywords must be phrases only."""
+    from app.categorization.rules import DEFAULT_CATEGORIES
+    rent = next(c for c in DEFAULT_CATEGORIES if c["name"] == "Rent & Housing")
+    decoys = [
+        "ACH D- BDRENTICKLE-TIMB760743",
+        "NEFT DR-HDFC0000011-CURRENT ACCOUNT SWEEP",
+        "UPI-PARENTS HOUSEHOLD-9876@YBL",
+    ]
+    for kw in rent["keywords"]:
+        for d in decoys:
+            assert kw not in d.lower(), f"keyword {kw!r} falsely matches {d!r}"
