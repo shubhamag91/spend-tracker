@@ -317,3 +317,16 @@ def test_card_bill_paid_through_indmoney_is_not_an_investment():
     bill = "UPI/619670412661/From:shubhamag91@oksbi/ To:indmoneycc.bdpg@hdfcbank/Pay"
     assert is_card_payment(bill) and not is_investment(bill)
     assert is_investment("141252344/INDMONEYPRIVATELIMIT")   # INDmoney itself still is
+
+
+def test_billing_month_follows_the_narration():
+    from app.utils.periods import billing_month
+    rent = "NEFT DR-PUNB0296800-SUBHASH KUMAR SINGH-NETBANK, MUM-HDFCH01224572820-"
+    assert billing_month(rent + "SEP 26 RENT", date(2026, 8, 31)) == date(2026, 9, 1)   # paid early
+    assert billing_month(rent + "FEB RENT", date(2026, 1, 31)) == date(2026, 2, 1)      # no year
+    assert billing_month(rent + "MAR26 RENT", date(2026, 3, 12)) == date(2026, 3, 1)
+    assert billing_month(rent + "JUNE26 RENT", date(2026, 6, 1)) == date(2026, 6, 1)
+    assert billing_month(rent + "JAN RENT", date(2025, 12, 30)) == date(2026, 1, 1)     # across a year end
+    # a month name far from the payment date, or inside a word, isn't a billing period
+    assert billing_month("UPI-MAYANK KUMAR-OCT FEST", date(2026, 5, 10)) == date(2026, 5, 1)
+    assert billing_month("NETFLIX.COM", date(2026, 5, 10)) == date(2026, 5, 1)

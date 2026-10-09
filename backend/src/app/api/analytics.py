@@ -47,14 +47,18 @@ _SPEND = (*_NOT_SPEND, or_(Transaction.transaction_type == "debit", Transaction.
 _SIGNED = case((Transaction.transaction_type == "credit", -Transaction.amount), else_=Transaction.amount)
 # Income rows: real credits that aren't refunds.
 _INCOME = (*_NOT_SPEND, Transaction.transaction_type == "credit", Transaction.is_refund == False)
+# The date month-level views bucket and filter by: the month a bill is for when its
+# narration says so (rent paid on 31 Aug as "SEP 26 RENT" is September's), else the
+# payment date. Day- and week-level views keep the real payment date.
+_MONTH_DATE = func.coalesce(Transaction.billing_month, Transaction.date)
 
 
 def _base_spend_query(db, mode, account_id, start_date, end_date):
     q = db.query(Transaction).filter(*_mode_acct(mode, account_id), *_SPEND)
     if start_date:
-        q = q.filter(Transaction.date >= start_date)
+        q = q.filter(_MONTH_DATE >= start_date)
     if end_date:
-        q = q.filter(Transaction.date <= end_date)
+        q = q.filter(_MONTH_DATE <= end_date)
     return q
 
 
@@ -73,9 +77,9 @@ def summary(
     # Credits (income/deposits)
     cq = db.query(Transaction).filter(*_mode_acct(mode, account_id), *_INCOME)
     if start_date:
-        cq = cq.filter(Transaction.date >= start_date)
+        cq = cq.filter(_MONTH_DATE >= start_date)
     if end_date:
-        cq = cq.filter(Transaction.date <= end_date)
+        cq = cq.filter(_MONTH_DATE <= end_date)
     total_credits = cq.with_entities(func.coalesce(func.sum(Transaction.amount), 0.0)).scalar()
 
     days = 1
@@ -157,13 +161,13 @@ def by_month(
     db: Session = Depends(get_db),
 ):
     q = db.query(
-        func.strftime("%Y-%m", Transaction.date).label("month"),
+        func.strftime("%Y-%m", _MONTH_DATE).label("month"),
         func.sum(_SIGNED).label("total"),
     ).filter(*_mode_acct(mode, account_id), *_SPEND)
     if start_date:
-        q = q.filter(Transaction.date >= start_date)
+        q = q.filter(_MONTH_DATE >= start_date)
     if end_date:
-        q = q.filter(Transaction.date <= end_date)
+        q = q.filter(_MONTH_DATE <= end_date)
     rows = q.group_by("month").order_by("month").all()
     return [TimeSeriesPoint(label=r.month, total=round(float(r.total), 2)) for r in rows]
 
@@ -176,7 +180,7 @@ def by_year(
 ):
     rows = (
         db.query(
-            func.strftime("%Y", Transaction.date).label("year"),
+            func.strftime("%Y", _MONTH_DATE).label("year"),
             func.sum(_SIGNED).label("total"),
         )
         .filter(*_mode_acct(mode, account_id), *_SPEND)
@@ -203,9 +207,9 @@ def by_category(
         *_mode_acct(mode, account_id), *_SPEND
     )
     if start_date:
-        q = q.filter(Transaction.date >= start_date)
+        q = q.filter(_MONTH_DATE >= start_date)
     if end_date:
-        q = q.filter(Transaction.date <= end_date)
+        q = q.filter(_MONTH_DATE <= end_date)
     # a refund landing in a later period than its purchase can leave a category
     # net-negative for that period — it can't be drawn as a share, so drop it
     rows = (q.group_by(Category.name, Category.color).having(func.sum(_SIGNED) > 0)
@@ -240,9 +244,9 @@ def insights(
         .filter(*_mode_acct(mode, account_id), *_SPEND)
     )
     if start_date:
-        cat_rows = cat_rows.filter(Transaction.date >= start_date)
+        cat_rows = cat_rows.filter(_MONTH_DATE >= start_date)
     if end_date:
-        cat_rows = cat_rows.filter(Transaction.date <= end_date)
+        cat_rows = cat_rows.filter(_MONTH_DATE <= end_date)
     cat_rows = cat_rows.group_by(Category.name).having(func.sum(_SIGNED) > 0).order_by(func.sum(_SIGNED).desc()).all()
 
     total_spend = sum(float(r.total) for r in cat_rows) or 1.0
@@ -275,9 +279,9 @@ def insights(
         *_mode_acct(mode, account_id), *_INCOME
     )
     if start_date:
-        cq = cq.filter(Transaction.date >= start_date)
+        cq = cq.filter(_MONTH_DATE >= start_date)
     if end_date:
-        cq = cq.filter(Transaction.date <= end_date)
+        cq = cq.filter(_MONTH_DATE <= end_date)
     credit_total, credit_count = cq.first()
     credit_total = float(credit_total)
 
@@ -303,9 +307,9 @@ def insights(
         .filter(*_mode_acct(mode, account_id), *_NOT_SPEND, Transaction.transaction_type == "debit", Transaction.amount < 200)
     )
     if start_date:
-        freq_q = freq_q.filter(Transaction.date >= start_date)
+        freq_q = freq_q.filter(_MONTH_DATE >= start_date)
     if end_date:
-        freq_q = freq_q.filter(Transaction.date <= end_date)
+        freq_q = freq_q.filter(_MONTH_DATE <= end_date)
     small_total = freq_q.with_entities(func.coalesce(func.sum(Transaction.amount), 0.0)).scalar()
     small_count = freq_q.with_entities(func.count(Transaction.id)).scalar()
 
@@ -426,9 +430,9 @@ def top_merchants(
         .filter(*_mode_acct(mode, account_id), *_SPEND)
     )
     if start_date:
-        q = q.filter(Transaction.date >= start_date)
+        q = q.filter(_MONTH_DATE >= start_date)
     if end_date:
-        q = q.filter(Transaction.date <= end_date)
+        q = q.filter(_MONTH_DATE <= end_date)
     rows = (
         q.group_by(Transaction.description, Category.name)
         .having(func.sum(_SIGNED) > 0)
@@ -545,7 +549,7 @@ def income_monthly(
 ):
     rows = (
         db.query(
-            func.strftime("%Y-%m", Transaction.date).label("month"),
+            func.strftime("%Y-%m", _MONTH_DATE).label("month"),
             func.sum(Transaction.amount).label("total"),
         )
         .filter(*_mode_acct(mode, account_id), *_INCOME)
@@ -578,9 +582,9 @@ def income_sources(
         .filter(*_mode_acct(mode, account_id), *_INCOME)
     )
     if start_date:
-        q = q.filter(Transaction.date >= start_date)
+        q = q.filter(_MONTH_DATE >= start_date)
     if end_date:
-        q = q.filter(Transaction.date <= end_date)
+        q = q.filter(_MONTH_DATE <= end_date)
     rows = q.group_by(Transaction.description).order_by(func.sum(Transaction.amount).desc()).all()
 
     grand = sum(float(r.total) for r in rows) or 1.0
@@ -614,7 +618,7 @@ def savings_trajectory(
 ):
     income_rows = (
         db.query(
-            func.strftime("%Y-%m", Transaction.date).label("month"),
+            func.strftime("%Y-%m", _MONTH_DATE).label("month"),
             func.sum(Transaction.amount).label("total"),
         )
         .filter(*_mode_acct(mode, account_id), *_INCOME)
@@ -622,7 +626,7 @@ def savings_trajectory(
     )
     spend_rows = (
         db.query(
-            func.strftime("%Y-%m", Transaction.date).label("month"),
+            func.strftime("%Y-%m", _MONTH_DATE).label("month"),
             func.sum(_SIGNED).label("total"),
         )
         .filter(*_mode_acct(mode, account_id), *_SPEND)
@@ -658,9 +662,9 @@ def wallet(
 ):
     def _filtered(q):
         if start_date:
-            q = q.filter(Transaction.date >= start_date)
+            q = q.filter(_MONTH_DATE >= start_date)
         if end_date:
-            q = q.filter(Transaction.date <= end_date)
+            q = q.filter(_MONTH_DATE <= end_date)
         return q
 
     base = db.query(Transaction).filter(*_mode_acct(mode, account_id))

@@ -22,6 +22,7 @@ _ADDITIVE_COLUMNS = [
     ("investment_rules", "label", "TEXT"),
     ("ingest_log", "statement_date", "DATE"),
     ("transactions", "is_refund", "BOOLEAN NOT NULL DEFAULT 0"),
+    ("transactions", "billing_month", "DATE"),
 ]
 
 
@@ -40,6 +41,8 @@ def run_migrations(engine: Engine) -> None:
                 added.add((table, column))
     if ("transactions", "is_refund") in added:
         _backfill_refunds(engine)
+    if ("transactions", "billing_month") in added:
+        _backfill_billing_months(engine)
     _drop_subscription_keyword_unique(engine)
 
 
@@ -66,6 +69,24 @@ def _backfill_refunds(engine: Engine) -> None:
         db.commit()
         pairs = pair_full_refunds(db, "real")
     logger.info("migration: marked %d existing credits as refunds, %d cancelling a purchase", n, pairs)
+
+
+def _backfill_billing_months(engine: Engine) -> None:
+    """Set billing_month once, when the column first appears, on spend/income rows whose
+    narration names the month they're for (rent paid a day early, interest to month-end)."""
+    from sqlalchemy.orm import Session
+    from app.models.transaction import Transaction
+    from app.utils.periods import billing_month
+    with Session(engine) as db:
+        n = 0
+        for t in db.query(Transaction).filter(Transaction.is_internal_transfer == False,
+                                              Transaction.is_investment == False):
+            month = billing_month(t.description, t.date)
+            if month != t.date.replace(day=1):
+                t.billing_month = month
+                n += 1
+        db.commit()
+    logger.info("migration: set billing_month on %d transactions", n)
 
 
 def _drop_subscription_keyword_unique(engine: Engine) -> None:

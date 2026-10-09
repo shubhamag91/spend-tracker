@@ -920,3 +920,43 @@ def test_investment_rule_skips_card_bill_payments(client):
     flags = {t.amount: (t.is_investment, t.is_card_payment) for t in db.query(Transaction)}
     db.close()
     assert flags == {7264.13: (False, True), 100000.0: (True, False)}
+
+
+def test_fixed_spend_counts_rent_in_the_month_it_is_for(client):
+    """Rent paid on 31 Aug as "SEP 26 RENT" is September's fixed spend — and stays
+    inside a range that starts in September."""
+    from datetime import date
+    client.post("/api/subscription-rules", json={"name": "Flat rent", "keyword": "LANDLORD NAME", "type": "Rent"})
+    db = TestingSession()
+    for i, (d, note) in enumerate([(date(2026, 8, 1), "AUG26 RENT"), (date(2026, 8, 31), "SEP 26 RENT"),
+                                   (date(2026, 10, 1), "OCT 26 RENT")]):
+        db.add(Transaction(date=d, amount=40000.0, transaction_type="debit", source="xls", data_mode="real",
+                           description=f"NEFT DR-PUNB0296800-LANDLORD NAME-NETBANK-{note}", row_hash=f"fx{i}"))
+    db.commit(); db.close()
+    months = {m["month"]: m["total"] for m in client.get("/api/subscriptions/monthly?mode=real").json()}
+    assert months == {"2026-08": 40000.0, "2026-09": 40000.0, "2026-10": 40000.0}
+    ranged = client.get("/api/subscriptions/monthly?mode=real&start_date=2026-09-01&end_date=2026-10-31").json()
+    assert {m["month"]: m["total"] for m in ranged} == {"2026-09": 40000.0, "2026-10": 40000.0}
+
+
+def test_rent_paid_early_counts_in_the_month_it_is_for(client):
+    """Monthly spend uses the billing month: September's rent paid on 31 Aug is
+    September's spend, for the monthly chart and for a September date range."""
+    from datetime import date
+    from app.ingestion.base import RawTransaction
+    from app.ingestion.normalizer import normalize_and_insert
+    db = TestingSession()
+    normalize_and_insert([
+        RawTransaction(date(2026, 8, 1), 40000.0, "debit", "NEFT DR-PUNB0296800-LANDLORD-AUG26 RENT", "xls"),
+        RawTransaction(date(2026, 8, 31), 40000.0, "debit", "NEFT DR-PUNB0296800-LANDLORD-SEP 26 RENT", "xls"),
+        RawTransaction(date(2026, 8, 20), 500.0, "debit", "SWIGGY BANGALORE", "xls"),
+    ], db, "fh_bm", "real", account_id=None)
+    early = db.query(Transaction).filter(Transaction.description.like("%SEP 26 RENT")).one()
+    assert early.date == date(2026, 8, 31) and early.billing_month == date(2026, 9, 1)
+    db.close()
+    months = {m["label"]: m["total"] for m in client.get("/api/analytics/by-month?mode=real").json()}
+    assert months == {"2026-08": 40500.0, "2026-09": 40000.0}
+    sep = client.get("/api/analytics/summary?mode=real&start_date=2026-09-01&end_date=2026-09-30").json()
+    assert sep["total_spend"] == 40000.0
+    # the day-level view still shows when the money actually left
+    assert {d["label"] for d in client.get("/api/analytics/by-day?mode=real").json()} == {"2026-08-01", "2026-08-20", "2026-08-31"}

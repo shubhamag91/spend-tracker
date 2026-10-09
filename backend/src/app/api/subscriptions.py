@@ -1,6 +1,6 @@
 from __future__ import annotations
 import collections
-from datetime import date
+from datetime import date, timedelta
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -205,9 +205,12 @@ def subscriptions_monthly(
 ):
     """Actual fixed-spend paid each month — the real transactions matching a
     subscription rule or a cash expense, bucketed by month. Unlike the summary
-    (a single normalised figure) this shows the real month-to-month variation."""
+    (a single normalised figure) this shows the real month-to-month variation.
+    A bill counts in the month it is for when its narration says so (rent paid on
+    31 Aug as "SEP 26 RENT" is September's), not the month it happened to be paid."""
     from app.models.cash_expense import CashExpense
     from app.utils.cash_expenses import CASH_SOURCE
+    from app.utils.periods import billing_month
 
     rules = sorted(db.query(SubscriptionRule).all(),
                    key=lambda r: (r.min_amount is not None, r.min_amount or 0), reverse=True)
@@ -221,10 +224,12 @@ def subscriptions_monthly(
     ]
     if account_id is not None:
         base.append(Transaction.account_id == account_id)
+    # a bill paid a month early or late can still belong inside the range, so look a
+    # month past each edge and decide by billing month below
     if start_date is not None:
-        base.append(Transaction.date >= start_date)
+        base.append(Transaction.date >= start_date - timedelta(days=31))
     if end_date is not None:
-        base.append(Transaction.date <= end_date)
+        base.append(Transaction.date <= end_date + timedelta(days=31))
     txns = db.query(Transaction).filter(*base).all()
 
     monthly: dict[str, dict[str, float]] = collections.defaultdict(lambda: collections.defaultdict(float))
@@ -239,7 +244,13 @@ def subscriptions_monthly(
             ftype = cash_type[t.description]
         if ftype is None:
             continue
-        monthly[t.date.strftime("%Y-%m")][ftype] += t.amount
+        month = billing_month(t.description, t.date)
+        if month == t.date.replace(day=1):   # not shifted — the range applies to the payment date
+            in_range = (start_date is None or t.date >= start_date) and (end_date is None or t.date <= end_date)
+        else:                                # shifted — the range applies to the month it's for
+            in_range = (start_date is None or month >= start_date.replace(day=1)) and (end_date is None or month <= end_date)
+        if in_range:
+            monthly[month.strftime("%Y-%m")][ftype] += t.amount
 
     out = []
     for ym in sorted(monthly):

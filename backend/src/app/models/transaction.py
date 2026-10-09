@@ -27,6 +27,10 @@ class Transaction(Base):
     # money handed back against an earlier spend (a card merchant refund, a fee reversal,
     # a reversed UPI payment) — a credit that nets out of spend instead of counting as income
     is_refund: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    # first day of the month a bill is *for*, when its narration names a different month
+    # than it was paid in (rent paid on 31 Aug as "SEP 26 RENT"); null otherwise.
+    # Month-level analytics read it in place of `date`.
+    billing_month: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
     # optional named bucket (e.g. "poker") — money that's neither spend nor income;
     # bucketed rows also carry is_internal_transfer=True so every spend/income query excludes them.
     bucket: Mapped[Optional[str]] = mapped_column(String, nullable=True)

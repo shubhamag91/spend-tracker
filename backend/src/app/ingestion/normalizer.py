@@ -8,6 +8,7 @@ from app.utils.investments import is_investment, investment_keywords
 from app.utils.card_payments import is_card_payment
 from app.utils.taxes import is_tax
 from app.utils.refunds import is_refund
+from app.utils.periods import billing_month
 from app.config import settings
 
 # Parser SOURCE_NAMEs that come from a credit-card statement (not a bank account).
@@ -87,6 +88,7 @@ def normalize_and_insert(
             is_card_payment=card_payment,
             is_tax=tax,
             is_refund=refund,
+            billing_month=_billing_month(raw, internal or investment),
             bucket=bucket,
             file_hash=file_hash,
             row_hash=rh,
@@ -96,3 +98,13 @@ def normalize_and_insert(
 
     db.commit()
     return inserted, skipped
+
+
+def _billing_month(raw: RawTransaction, excluded: bool):
+    """The month a payment is for, when its narration names a different one than it
+    was paid in. Only spend/income rows get one: investment narrations name months
+    as part of a product ("GRIPX MALCOM TRUST JUNE 2…"), not a billing period."""
+    if excluded:
+        return None
+    month = billing_month(raw.description, raw.date)
+    return month if month != raw.date.replace(day=1) else None
