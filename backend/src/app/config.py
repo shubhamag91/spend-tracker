@@ -30,6 +30,9 @@ class Settings(BaseSettings):
     card_payment_keywords: list[str] = [
         "CRED CLUB", "CRED.CLUB", "CREDITCARD", "CREDIT CARD", "CARD PAYMENT",
         "CC PAYMENT", "AUTOPAY-CRED", "BILLDESK CRED",
+        # INDmoney's card bill-pay handle (indmoneycc.bdpg@hdfcbank) — it also contains
+        # "INDMONEY", the investment keyword, so it must be recognised as a card bill first
+        "INDMONEYCC",
         # Match CRED's card-settlement handle only. A bare "CRED." prefix would also
         # catch CRED.TELECOM / CRED.UTILITY / CRED.GIFTCARD — bills you *pay through*
         # CRED, which are ordinary spend, not a card being settled.

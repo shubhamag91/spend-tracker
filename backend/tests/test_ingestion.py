@@ -309,3 +309,11 @@ def test_refund_classification():
     assert not bank("ACH C- OIL AND NATURAL GAS-2049597")            # a dividend is income
     assert not bank("NEFT CR-ITD INCOME TAX REFUND-SHUBHAM AGARWAL")  # a tax refund isn't spend coming back
     assert not is_refund("TUI MALAYSIAKUALA LUMPUR", "debit", is_card_source=True)
+
+
+def test_card_bill_paid_through_indmoney_is_not_an_investment():
+    from app.utils.investments import is_investment
+    from app.utils.card_payments import is_card_payment
+    bill = "UPI/619670412661/From:shubhamag91@oksbi/ To:indmoneycc.bdpg@hdfcbank/Pay"
+    assert is_card_payment(bill) and not is_investment(bill)
+    assert is_investment("141252344/INDMONEYPRIVATELIMIT")   # INDmoney itself still is

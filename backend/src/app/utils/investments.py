@@ -12,6 +12,7 @@ Three signals:
 from __future__ import annotations
 import re
 from app.config import settings
+from app.utils.card_payments import is_card_payment
 
 _BROKING_VPA = re.compile(r"\.BRK@", re.IGNORECASE)
 
@@ -33,6 +34,9 @@ def investment_keywords(db) -> list[str]:
 def is_investment(description: str, names: list[str] | None = None) -> bool:
     names = names if names is not None else settings.investment_keywords
     if not description:
+        return False
+    # a card bill paid through an investment app (INDmoney's bill pay) is still a card bill
+    if is_card_payment(description):
         return False
     if _BROKING_VPA.search(description) or _FOREX_REMITTANCE.search(description):
         return True
