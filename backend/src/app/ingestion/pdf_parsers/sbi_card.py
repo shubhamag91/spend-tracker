@@ -7,6 +7,13 @@ Transaction lines are `DD Mon YY  <description>  <amount>  <D|C>`, e.g.
     14 May 26 PAYMENT RECEIVED 000DP216134Y78UQBHU1MBF 7,315.00 C
 
 The trailing `D`/`C` is an explicit debit/credit marker, so direction is exact.
+
+Fees and their GST print with no date of their own, e.g.
+
+    FORGN CURR MARKUP DB (EXCL TAX 6.41) 35.61 D
+    IGST DB @ 18.00% 6.41 D
+
+They are booked on the statement date.
 """
 from __future__ import annotations
 import re
@@ -23,6 +30,8 @@ _TXN_RE = re.compile(
     r"([\d,]+\.\d{2})\s+"                   # amount
     r"([DC])$"                              # D = debit, C = credit
 )
+# an undated fee / tax line: <description>  <amount>  <D|C>
+_FEE_RE = re.compile(r"^([A-Za-z].*?)\s+([\d,]+\.\d{2})\s+([DC])$")
 
 
 class SbiCardParser(BaseParser):
@@ -42,17 +51,24 @@ class SbiCardParser(BaseParser):
         return "SBI CARD" in head
 
     def parse(self, filepath: str) -> List[RawTransaction]:
-        rows: List[RawTransaction] = []
         with pdfplumber.open(filepath) as pdf:
-            text = "\n".join((p.extract_text() or "") for p in pdf.pages)
+            return self.parse_text("\n".join((p.extract_text() or "") for p in pdf.pages))
+
+    def parse_text(self, text: str) -> List[RawTransaction]:
+        rows: List[RawTransaction] = []
+        stmt_date = self.statement_date_from_text(text)
         for line in text.split("\n"):
             m = _TXN_RE.match(line.strip())
-            if not m:
-                continue
-            date_s, desc, amount_s, dc = m.groups()
-            try:
-                txn_date = datetime.strptime(date_s, "%d %b %y").date()
-            except ValueError:
+            if m:
+                date_s, desc, amount_s, dc = m.groups()
+                try:
+                    txn_date = datetime.strptime(date_s, "%d %b %y").date()
+                except ValueError:
+                    continue
+            elif stmt_date and (m := _FEE_RE.match(line.strip())):
+                desc, amount_s, dc = m.groups()
+                txn_date = stmt_date
+            else:
                 continue
             amount = float(amount_s.replace(",", ""))
             if amount == 0:

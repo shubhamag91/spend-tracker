@@ -55,10 +55,13 @@ def normalize_and_insert(
         #  - a debit on a *bank* account paying a card (CRED CLUB, …)
         #  - any credit on a *card* statement (payment received, cashback, refund) —
         #    these settle the card, they are not real income.
+        # A cashback *reversal* (a card debit clawing one back) goes in the same bucket
+        # as the cashback it undoes, so neither side touches spend.
         is_card_source = raw.source in _CARD_SOURCES
         card_payment = (
             (raw.transaction_type == "debit" and is_card_payment(raw.description))
             or (is_card_source and raw.transaction_type == "credit")
+            or (is_card_source and "CASHBACK" in raw.description.upper())
         )
 
         # Tax challans: money out, but not consumption. Bucketed like card bills so a

@@ -225,3 +225,64 @@ def test_card_parsers_read_statement_generation_date():
         "Statement Period From May 3 to June 2, 2026") == date(2026, 6, 2)
     assert HdfcCardParser().statement_date_from_text("no date here") is None
     assert PdfStatementParser().statement_date_from_text("Statement Date 16 Aug, 2026") is None
+
+
+def test_hdfc_card_direction_comes_from_the_plus_marker():
+    """Only a bare '+' before 'C' marks a credit — a cashback *reversal* has none and is
+    a charge; a wrapped fee line takes its narration from the line above."""
+    from app.ingestion.pdf_parsers.hdfc_card import HdfcCardParser
+    rows = HdfcCardParser().parse_text("\n".join([
+        "17/04/2026| 00:00 10% Swiggy Cashback + C 1,251.50 l",
+        "17/04/2026| 00:00 1% Swiggy Cashback_Reversal C 500.00 l",
+        "22/04/2026| 00:00 ADJ_10% Swiggy CashBack C 1,251.50 l",
+        "24/05/2026| 16:53 EMI MAKE MY TRIP INDIA PVTLTGURGAON + 500 C 18,878.00 l",
+        "29/03/2026| 12:00 + C 6,539.00 l",
+        "IGST-VPS2724916794898-RATE 18.0 -08 (Ref#",
+        "05/09/2026 | 00:00 C 8.03 l",
+    ]))
+    got = [(r.description, r.transaction_type, r.amount) for r in rows]
+    assert got == [
+        ("10% Swiggy Cashback", "credit", 1251.50),
+        ("1% Swiggy Cashback_Reversal", "debit", 500.00),
+        ("ADJ_10% Swiggy CashBack", "debit", 1251.50),
+        ("MAKE MY TRIP INDIA PVTLTGURGAON", "debit", 18878.00),   # '+ 500' is reward points
+        ("PAYMENT RECEIVED (blank in statement)", "credit", 6539.00),
+        ("IGST-VPS2724916794898-RATE 18.0 -08", "debit", 8.03),
+    ]
+
+
+def test_sbi_card_books_undated_fee_lines_on_the_statement_date():
+    from app.ingestion.pdf_parsers.sbi_card import SbiCardParser
+    rows = SbiCardParser().parse_text("\n".join([
+        "for Statement Period: 04 Sep 26 to 03 Oct 26",
+        "18 Sep 26 PAYMENT RECEIVED 000DP216261ZW7K0XISEOJ7 11,114.00 C",
+        "FORGN CURR MARKUP DB (EXCL TAX 6.41) 35.61 D",
+        "IGST DB @ 18.00% 6.41 D",
+        "IGST CR @ 18.00% 179.82 C",
+        "16 Sep 26 DeepSeek HONG KONG HK 10.60 USD 1,017.39 D",
+    ]))
+    got = [(r.date, r.description, r.transaction_type, r.amount) for r in rows]
+    assert got == [
+        (date(2026, 9, 18), "PAYMENT RECEIVED 000DP216261ZW7K0XISEOJ7", "credit", 11114.00),
+        (date(2026, 10, 3), "FORGN CURR MARKUP DB (EXCL TAX 6.41)", "debit", 35.61),
+        (date(2026, 10, 3), "IGST DB @ 18.00%", "debit", 6.41),
+        (date(2026, 10, 3), "IGST CR @ 18.00%", "credit", 179.82),
+        (date(2026, 9, 16), "DeepSeek HONG KONG HK 10.60 USD", "debit", 1017.39),
+    ]
+
+
+def test_pdf_statement_negative_withdrawal_is_a_reversal():
+    """'-2.00' under withdrawals hands money back (a voided card pre-auth)."""
+    from app.ingestion.pdf_parsers.statement import PdfStatementParser
+    resolve = PdfStatementParser()._resolve_amount
+    assert resolve(["", "2.00", ""], 1, 2, None) == (2.0, "debit")
+    assert resolve(["", "-2.00", ""], 1, 2, None) == (2.0, "credit")
+    assert resolve(["", "", "1,500.00"], 1, 2, None) == (1500.0, "credit")
+
+
+def test_amex_upi_bill_payment_is_a_card_payment():
+    from app.utils.card_payments import is_card_payment
+    assert is_card_payment("UPI/660723750890/From:8447397369@yescred/ To:aebc379861163002007@sc/Paid via CRED")
+    assert is_card_payment("UPI-AMERICAN EXPRESS-AEBC379861163002007@SC-SCBL0036051-650016573552-PAID VIA CRED")
+    # a hex VPA id that happens to contain "aebc" is an ordinary payment
+    assert not is_card_payment("UPI/110740446752/ From:f42aebc08b7304792bff34bcadc0d6ba6@ybl/ To:shop@okaxis")

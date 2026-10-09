@@ -356,6 +356,11 @@ def test_reconcile_interbank_transfers(client):
         # cross-account, equal amount, but 30 days apart -> outside window, NOT a transfer
         txn(700.0, "debit", a.id, date(2025, 5, 1), "t6"),
         txn(700.0, "credit", b.id, date(2025, 6, 1), "t7"),
+        # an ACH dividend that happens to match an unrelated payment -> NOT a transfer
+        txn(100.0, "debit", a.id, date(2025, 5, 19), "t8"),
+        Transaction(date=date(2025, 5, 17), amount=100.0, transaction_type="credit",
+                    description="ACH C- OIL AND NATURAL GAS-2049597", source="test",
+                    data_mode="real", row_hash="t9", account_id=b.id),
     ])
     db.commit(); db.close()
 
@@ -370,6 +375,22 @@ def test_reconcile_interbank_transfers(client):
     # exactly the two matched rows are flagged internal
     flagged = client.get("/api/transactions?mode=real&page_size=50").json()["items"]
     assert sum(1 for t in flagged if t["is_internal_transfer"]) == 2
+
+
+def test_card_cashback_reversal_stays_out_of_spend(client):
+    """A cashback reversal is a card debit, but it undoes a cashback that was never
+    counted — so it lands in the card-settlement bucket too, not in spend."""
+    from datetime import date
+    from app.ingestion.base import RawTransaction
+    from app.ingestion.normalizer import normalize_and_insert
+    db = TestingSession()
+    normalize_and_insert([
+        RawTransaction(date(2026, 4, 17), 500.0, "debit", "1% Swiggy Cashback_Reversal", "hdfc_card"),
+        RawTransaction(date(2026, 4, 18), 300.0, "debit", "SWIGGY BANGALORE", "hdfc_card"),
+    ], db, "fh_cbr", "real", account_id=None)
+    flags = {t.description: t.is_card_payment for t in db.query(Transaction).filter(Transaction.file_hash == "fh_cbr")}
+    db.close()
+    assert flags == {"1% Swiggy Cashback_Reversal": True, "SWIGGY BANGALORE": False}
 
 
 def test_normalizer_keeps_in_file_duplicates_and_flags_card_credits(client):

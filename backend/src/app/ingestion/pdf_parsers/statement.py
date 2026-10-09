@@ -119,14 +119,16 @@ class PdfStatementParser(BaseParser):
             except ValueError:
                 return None
 
+        # A negative entry is a reversal of that column's direction — e.g. "-2.00"
+        # under withdrawals is a voided card pre-auth handing the money back.
         if debit_idx is not None:
             v = clean(row[debit_idx] if debit_idx < len(row) else None)
-            if v and v > 0:
-                return v, "debit"
+            if v:
+                return abs(v), "debit" if v > 0 else "credit"
         if credit_idx is not None:
             v = clean(row[credit_idx] if credit_idx < len(row) else None)
-            if v and v > 0:
-                return v, "credit"
+            if v:
+                return abs(v), "credit" if v > 0 else "debit"
         if amount_idx is not None:
             v = clean(row[amount_idx] if amount_idx < len(row) else None)
             if v:

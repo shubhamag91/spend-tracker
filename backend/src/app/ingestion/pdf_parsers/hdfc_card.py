@@ -10,10 +10,16 @@ i.e. `DD/MM/YYYY| HH:MM <merchant><city> [+ <reward pts>] C <amount> l`, where
 is reward points earned on an ordinary purchase (still a debit), but a *bare*
 `+` with no digits — `... + C <amount>` — is the statement's actual credit
 marker (confirmed against the "Cash Back Summary" / payment lines, which all
-carry it; ordinary purchase lines never do). Credits are detected by that bare
-`+` marker, backed up by a description keyword match (cashback / refund /
-reversal / payment received) for descriptions that make the direction obvious
-even without it.
+carry it; ordinary purchase lines never do). Direction comes from that marker
+alone: a keyword guess gets it wrong, e.g. `10% Swiggy CashBack_Reversal C 500.00`
+has no `+` — it claws a cashback back, so it is a charge, as the statement's
+own PURCHASES/DEBIT total confirms.
+
+Some fee lines wrap: the narration sits on the line above and the dated line
+carries only the amount, e.g.
+
+    IGST-VPS2724916794898-RATE 18.0 -08 (Ref#
+    05/09/2026 | 00:00 C 8.03 l
 """
 from __future__ import annotations
 import re
@@ -26,13 +32,10 @@ from app.ingestion.base import BaseParser, RawTransaction
 # DD/MM/YYYY |HH:MM  <description>  [+ <pts | (bare) credit marker>]  C  <amount>  [l]
 _TXN_RE = re.compile(
     r"^(\d{2}/\d{2}/\d{4})\s*\|\s*\d{2}:\d{2}\s+"   # date | time
-    r"(.+?)\s+"                                      # description (non-greedy)
+    r"(?:(.+?)\s+)?"                                 # description (non-greedy; blank on wrapped fee lines)
     r"(\+\s*\d*\s*)?"                                # optional '+' marker (reward pts if digits, credit marker if bare)
     r"C\s+([\d,]+\.\d{2})\b"                         # 'C' marker + amount
 )
-# Lines that are credits to the card (money back), not charges.
-_CREDIT_KEYWORDS = ("CASHBACK", "CASH BACK", "REFUND", "REVERSAL", "REVERSED",
-                    "PAYMENT RECEIVED", "MEMBERSHIP REVERSAL")
 
 
 class HdfcCardParser(BaseParser):
@@ -52,11 +55,14 @@ class HdfcCardParser(BaseParser):
         return "HDFC BANK CREDIT CARD" in head and "CREDIT CARD STATEMENT" in head
 
     def parse(self, filepath: str) -> List[RawTransaction]:
-        rows: List[RawTransaction] = []
         with pdfplumber.open(filepath) as pdf:
-            text = "\n".join((p.extract_text() or "") for p in pdf.pages)
-        for line in text.split("\n"):
-            m = _TXN_RE.match(line.strip())
+            return self.parse_text("\n".join((p.extract_text() or "") for p in pdf.pages))
+
+    def parse_text(self, text: str) -> List[RawTransaction]:
+        rows: List[RawTransaction] = []
+        lines = [l.strip() for l in text.split("\n")]
+        for i, line in enumerate(lines):
+            m = _TXN_RE.match(line)
             if not m:
                 continue
             date_s, desc, plus_marker, amount_s = m.groups()
@@ -64,7 +70,12 @@ class HdfcCardParser(BaseParser):
                 txn_date = datetime.strptime(date_s, "%d/%m/%Y").date()
             except ValueError:
                 continue
-            desc = re.sub(r"\s+", " ", desc).strip().rstrip("+").strip()
+            desc = re.sub(r"\s+", " ", desc or "").strip()
+            # A bare '+' (no digits) immediately before 'C' is the statement's actual
+            # credit marker — distinct from '+ <n>' reward points on an ordinary debit.
+            # On a line with no narration the '+' lands in the description slot.
+            is_credit = (bool(plus_marker) and not re.search(r"\d", plus_marker)) or desc == "+"
+            desc = desc.rstrip("+").strip()
             # HDFC prefixes some merchant lines with a bogus "EMI " label (it appears
             # on full one-shot charges, not actual installments) — strip it so the
             # description is the real merchant name.
@@ -72,21 +83,15 @@ class HdfcCardParser(BaseParser):
             amount = float(amount_s.replace(",", ""))
             if amount == 0:
                 continue
-            up = desc.upper()
-            # A bare '+' (no digits) immediately before 'C' is the statement's actual
-            # credit marker — distinct from '+ <n>' reward points on an ordinary debit.
-            bare_credit_marker = bool(plus_marker) and not re.search(r"\d", plus_marker)
-            if not desc:
-                # A real charge always carries a merchant name; a blank line is a
-                # payment received / statement adjustment (a credit to the card), not
-                # spend. Default it to a credit so it isn't miscounted as a purchase —
-                # the normalizer then flags any card-statement credit as a card payment.
-                ttype = "credit"
+            if not desc and is_credit:
+                # A blank credit line is a payment received (its narration isn't printed).
                 desc = "PAYMENT RECEIVED (blank in statement)"
-            else:
-                ttype = "credit" if (bare_credit_marker or any(k in up for k in _CREDIT_KEYWORDS)) else "debit"
+            elif not desc:
+                # A blank charge is a wrapped fee line — its narration is the line above.
+                prev = lines[i - 1] if i > 0 and not _TXN_RE.match(lines[i - 1]) else ""
+                desc = re.sub(r"\s*\(Ref#.*$", "", prev).strip() or "UNLABELLED CHARGE (blank in statement)"
             rows.append(RawTransaction(
-                date=txn_date, amount=amount, transaction_type=ttype,
+                date=txn_date, amount=amount, transaction_type="credit" if is_credit else "debit",
                 description=desc, source=self.SOURCE_NAME,
             ))
         return rows

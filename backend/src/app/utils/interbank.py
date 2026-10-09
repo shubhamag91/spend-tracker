@@ -12,6 +12,7 @@ that verdict is the baseline, and a confirmed pair upgrades a transaction to a
 transfer even when the narration alone wouldn't have said so.
 """
 from __future__ import annotations
+import re
 from dataclasses import dataclass
 from datetime import date
 from sqlalchemy.orm import Session
@@ -21,6 +22,10 @@ from app.utils.transfers import is_internal_transfer
 
 _AMOUNT_EPS = 0.01          # paise-level tolerance for "same amount"
 _DEFAULT_WINDOW_DAYS = 3    # NEFT/IMPS usually settle same-day or next-day
+# ACH rows are corporate payouts (dividends, interest) and mandates (SIPs, EMIs) —
+# never a move between your own accounts. Left in, a ₹100 dividend pairs with any
+# unrelated ₹100 payment from the other account that week.
+_ACH = re.compile(r"^\s*ACH\b", re.IGNORECASE)
 
 
 @dataclass
@@ -59,11 +64,12 @@ def reconcile_internal_transfers(
     for t in auto:
         t.is_internal_transfer = is_internal_transfer(t.description)
 
+    pairable = [t for t in auto if not _ACH.match(t.description)]
     debits = sorted(
-        (t for t in auto if t.transaction_type == "debit"),
+        (t for t in pairable if t.transaction_type == "debit"),
         key=lambda t: (t.date, t.id),
     )
-    credits = [t for t in auto if t.transaction_type == "credit"]
+    credits = [t for t in pairable if t.transaction_type == "credit"]
     used: set[int] = set()
     pairs: list[TransferPair] = []
 
