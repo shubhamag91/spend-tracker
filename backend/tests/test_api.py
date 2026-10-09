@@ -377,6 +377,31 @@ def test_reconcile_interbank_transfers(client):
     assert sum(1 for t in flagged if t["is_internal_transfer"]) == 2
 
 
+def test_card_refund_nets_out_of_spend(client):
+    """A card refund reduces spend (and its category) rather than counting as income;
+    a card bill payment still settles the card and touches neither."""
+    from datetime import date
+    from app.ingestion.base import RawTransaction
+    from app.ingestion.normalizer import normalize_and_insert
+    db = TestingSession()
+    normalize_and_insert([
+        RawTransaction(date(2026, 3, 2), 1000.0, "debit", "RAZ*Jockey Bengaluru KA IN", "sbi_card"),
+        RawTransaction(date(2026, 3, 9), 400.0, "credit", "RAZ*Jockey Bengaluru KA IN", "sbi_card"),
+        RawTransaction(date(2026, 3, 15), 1000.0, "credit", "PAYMENT RECEIVED 000DP2161688STIITP1BWM4", "sbi_card"),
+    ], db, "fh_refund", "real", account_id=None)
+    rows = {(t.transaction_type, t.amount): t for t in db.query(Transaction).filter(Transaction.file_hash == "fh_refund")}
+    assert rows[("credit", 400.0)].is_refund and not rows[("credit", 400.0)].is_card_payment
+    assert rows[("credit", 1000.0)].is_card_payment and not rows[("credit", 1000.0)].is_refund
+    db.close()
+
+    s = client.get("/api/analytics/summary?mode=real").json()
+    assert s["total_spend"] == 600.0 and s["total_credits"] == 0.0
+    assert [m["total"] for m in client.get("/api/analytics/by-month?mode=real").json()] == [600.0]
+    spend = client.get("/api/transactions?mode=real&kind=spend").json()
+    assert spend["total"] == 2 and spend["total_amount"] == 600.0
+    assert client.get("/api/transactions?mode=real&kind=income").json()["total"] == 0
+
+
 def test_card_cashback_reversal_stays_out_of_spend(client):
     """A cashback reversal is a card debit, but it undoes a cashback that was never
     counted — so it lands in the card-settlement bucket too, not in spend."""
@@ -814,3 +839,60 @@ def test_bare_rent_substring_does_not_miscategorise(client):
     for kw in rent["keywords"]:
         for d in decoys:
             assert kw not in d.lower(), f"keyword {kw!r} falsely matches {d!r}"
+
+
+def test_full_refund_cancels_its_purchase(client):
+    """A refund that exactly reverses an earlier purchase cancels it — both leave spend,
+    so a booking refunded next month isn't a spike then a negative month. Two equal
+    refunds each claim their own purchase; a partial refund just nets."""
+    from datetime import date
+    from app.ingestion.base import RawTransaction
+    from app.ingestion.normalizer import normalize_and_insert
+    from app.utils.refunds import pair_full_refunds
+    db = TestingSession()
+    normalize_and_insert([
+        RawTransaction(date(2026, 2, 26), 284798.0, "debit", "TUI MALAYSIAKUALA LUMPUR", "hdfc_card"),
+        RawTransaction(date(2026, 3, 25), 284798.0, "credit", "TUI MALAYSIAKUALA LUMPUR", "hdfc_card"),
+        RawTransaction(date(2026, 4, 30), 2.0, "debit", "GOOGLE CLOUDS MUMBAI IN", "hdfc_card"),
+        RawTransaction(date(2026, 4, 30), 2.0, "debit", "GOOGLE CLOUDS MUMBAI IN", "hdfc_card"),
+        RawTransaction(date(2026, 5, 7), 2.0, "credit", "GOOGLE CLOUDS MUMBAI IN", "hdfc_card"),
+        RawTransaction(date(2026, 5, 7), 2.0, "credit", "GOOGLE CLOUDS MUMBAI IN", "hdfc_card"),
+        RawTransaction(date(2026, 3, 2), 1000.0, "debit", "RAZ*Jockey Bengaluru KA IN", "hdfc_card"),
+        RawTransaction(date(2026, 3, 9), 400.0, "credit", "RAZ*Jockey Bengaluru KA IN", "hdfc_card"),
+    ], db, "fh_pairs", "real", account_id=None)
+    assert pair_full_refunds(db, "real") == 3
+    buckets = [(t.description[:6], t.transaction_type, t.bucket) for t in
+               db.query(Transaction).filter(Transaction.file_hash == "fh_pairs").order_by(Transaction.id)]
+    db.close()
+    assert [b for *_, b in buckets] == ["refunded"] * 6 + [None, None]
+
+    months = {m["label"]: m["total"] for m in client.get("/api/analytics/by-month?mode=real").json()}
+    assert months == {"2026-03": 600.0}   # only the partially-refunded Jockey order remains
+    assert client.get("/api/transactions?mode=real&kind=refunded").json()["total"] == 6
+
+
+def test_mark_credit_as_refund(client):
+    """A friend paying you back is a credit you can mark as a refund: it leaves income
+    and reduces spend. Debits can't be refunds."""
+    from datetime import date
+    db = TestingSession()
+    db.add_all([
+        Transaction(date=date(2026, 10, 1), amount=8000.0, transaction_type="debit", description="DINNER",
+                    source="xls", data_mode="real", row_hash="mr1"),
+        Transaction(date=date(2026, 10, 3), amount=5000.0, transaction_type="credit",
+                    description="UPI/615281250524/From:friend@ptyes/", source="pdf_statement",
+                    data_mode="real", row_hash="mr2"),
+    ])
+    db.commit()
+    debit_id, credit_id = [t.id for t in db.query(Transaction).order_by(Transaction.id)]
+    db.close()
+    assert client.get("/api/analytics/summary?mode=real").json()["total_credits"] == 5000.0
+
+    r = client.patch(f"/api/transactions/{credit_id}/refund?is_refund=true")
+    assert r.status_code == 200 and r.json()["is_refund"] is True
+    s = client.get("/api/analytics/summary?mode=real").json()
+    assert s["total_spend"] == 3000.0 and s["total_credits"] == 0.0
+    assert client.patch(f"/api/transactions/{debit_id}/refund?is_refund=true").status_code == 422
+
+    client.patch(f"/api/transactions/{credit_id}/refund?is_refund=false")
+    assert client.get("/api/analytics/summary?mode=real").json()["total_spend"] == 8000.0

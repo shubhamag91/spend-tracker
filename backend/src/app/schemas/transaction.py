@@ -32,6 +32,7 @@ class TransactionOut(BaseModel):
     is_investment: bool = False
     is_card_payment: bool = False
     is_tax: bool = False
+    is_refund: bool = False
     bucket: Optional[str] = None
     created_at: datetime
     category: Optional[CategoryRef] = None

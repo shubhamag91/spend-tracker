@@ -3,7 +3,7 @@ import math
 from datetime import date
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import func, or_
+from sqlalchemy import func, or_, case
 from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models.transaction import Transaction
@@ -28,7 +28,7 @@ def list_transactions(
     end_date: Optional[date] = None,
     category_id: Optional[int] = None,
     transaction_type: Optional[str] = Query(None, pattern="^(debit|credit)$"),
-    kind: Optional[str] = Query(None, pattern="^(spend|income|investment|transfer|poker|tax)$"),
+    kind: Optional[str] = Query(None, pattern="^(spend|income|investment|transfer|poker|tax|refunded)$"),
     is_investment: Optional[bool] = None,
     investment_platform: Optional[str] = None,   # filter by platform label (matches any of its keywords)
     search: Optional[str] = None,
@@ -49,14 +49,18 @@ def list_transactions(
         q = q.filter(Transaction.category_id == category_id)
     if transaction_type:
         q = q.filter(Transaction.transaction_type == transaction_type)
-    if kind == "spend":       # real consumption: debits that aren't investments/transfers/card-bills/tax
-        q = q.filter(Transaction.transaction_type == "debit", Transaction.is_investment == False,
+    if kind == "spend":       # real consumption: debits that aren't investments/transfers/card-bills/tax,
+                              # plus the refunds that net against them
+        q = q.filter(or_(Transaction.transaction_type == "debit", Transaction.is_refund == True),
+                     Transaction.is_investment == False,
                      Transaction.is_internal_transfer == False, Transaction.is_card_payment == False,
-                     Transaction.is_tax == False)
-    elif kind == "income":    # real income: credits, same exclusions
+                     Transaction.is_tax == False, or_(Transaction.bucket.is_(None), Transaction.bucket != "refunded"))
+    elif kind == "income":    # real income: credits, same exclusions, minus refunds
         q = q.filter(Transaction.transaction_type == "credit", Transaction.is_investment == False,
                      Transaction.is_internal_transfer == False, Transaction.is_card_payment == False,
-                     Transaction.is_tax == False)
+                     Transaction.is_tax == False, Transaction.is_refund == False)
+    elif kind == "refunded":   # purchases cancelled by a full refund, and those refunds
+        q = q.filter(Transaction.bucket == "refunded")
     elif kind == "tax":       # tax challans, pulled out of spend but still listable
         q = q.filter(Transaction.is_tax == True)
     elif kind == "investment":
@@ -79,7 +83,10 @@ def list_transactions(
         q = q.filter(Transaction.description.ilike(f"%{search}%"))
 
     total = q.count()
-    total_amount = q.with_entities(func.coalesce(func.sum(Transaction.amount), 0.0)).scalar()
+    # on the Spend tab a refund counts against the total, matching the dashboard's net spend
+    amount = (case((Transaction.transaction_type == "credit", -Transaction.amount), else_=Transaction.amount)
+              if kind == "spend" else Transaction.amount)
+    total_amount = q.with_entities(func.coalesce(func.sum(amount), 0.0)).scalar()
     sort_col = _SORTABLE[sort_by]
     primary = sort_col.asc() if sort_dir == "asc" else sort_col.desc()
     # id as a stable tiebreaker so equal values (esp. equal amounts) page deterministically
@@ -167,6 +174,29 @@ def set_poker(txn_id: int, is_poker: bool = Query(...), db: Session = Depends(ge
     db.refresh(txn)
     return txn
 
+
+@router.patch("/{txn_id}/refund", response_model=TransactionOut)
+def set_refund(txn_id: int, is_refund: bool = Query(...), db: Session = Depends(get_db)):
+    """Manually mark/unmark a credit as a refund — money back for an earlier spend (a
+    merchant refund, or a friend paying you back for something you bought). A refund
+    reduces spend instead of counting as income."""
+    from app.ingestion.normalizer import CARD_SOURCES
+    from app.utils.refunds import pair_full_refunds
+    txn = db.query(Transaction).filter(Transaction.id == txn_id).first()
+    if not txn:
+        raise HTTPException(status_code=404, detail="Transaction not found")
+    if txn.transaction_type != "credit":
+        raise HTTPException(status_code=422, detail="Only a credit can be a refund")
+    if txn.bucket is not None:
+        raise HTTPException(status_code=409, detail=f"Already in the '{txn.bucket}' bucket — unmark that first")
+    txn.is_refund = is_refund
+    if txn.source in CARD_SOURCES:   # a card credit that isn't a refund settles the card
+        txn.is_card_payment = not is_refund
+    db.commit()
+    if is_refund:
+        pair_full_refunds(db, txn.data_mode)   # it may exactly reverse an earlier purchase
+    db.refresh(txn)
+    return txn
 
 
 @router.patch("/{txn_id}/category", response_model=TransactionOut)

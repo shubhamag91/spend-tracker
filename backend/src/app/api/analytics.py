@@ -3,7 +3,7 @@ from collections import defaultdict, Counter
 from datetime import date, timedelta
 from typing import Optional, List
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import func, extract
+from sqlalchemy import func, extract, case, or_
 from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models.transaction import Transaction
@@ -29,22 +29,28 @@ def _mode_acct(mode, account_id):
 
 
 # Flags that take a row out of real spend / income: money moved between the holder's
-# own accounts, money moved into investments, a card bill being settled, and tax
-# challans. Kept in one place so a new exclusion can't be missed at one call site —
+# own accounts, money moved into investments, a card bill being settled, tax
+# challans, and purchases cancelled by a full refund. Kept in one place so a new exclusion can't be missed at one call site —
 # spread into any spend/income .filter(*_NOT_SPEND, …).
 _NOT_SPEND = (
     Transaction.is_internal_transfer == False,
     Transaction.is_investment == False,
     Transaction.is_card_payment == False,
     Transaction.is_tax == False,
+    # a purchase and the refund that fully reversed it — neither happened, in effect
+    or_(Transaction.bucket.is_(None), Transaction.bucket != "refunded"),
 )
+# Spend rows: real debits plus refunds. A refund is stored as a credit and counts
+# *negative* (via _SIGNED), so it nets out of the spend it refunds — same category,
+# same merchant — instead of inflating income.
+_SPEND = (*_NOT_SPEND, or_(Transaction.transaction_type == "debit", Transaction.is_refund == True))
+_SIGNED = case((Transaction.transaction_type == "credit", -Transaction.amount), else_=Transaction.amount)
+# Income rows: real credits that aren't refunds.
+_INCOME = (*_NOT_SPEND, Transaction.transaction_type == "credit", Transaction.is_refund == False)
 
 
-def _base_debit_query(db, mode, account_id, start_date, end_date):
-    q = db.query(Transaction).filter(
-        *_mode_acct(mode, account_id), *_NOT_SPEND,
-        Transaction.transaction_type == "debit",
-    )
+def _base_spend_query(db, mode, account_id, start_date, end_date):
+    q = db.query(Transaction).filter(*_mode_acct(mode, account_id), *_SPEND)
     if start_date:
         q = q.filter(Transaction.date >= start_date)
     if end_date:
@@ -60,12 +66,12 @@ def summary(
     end_date: Optional[date] = None,
     db: Session = Depends(get_db),
 ):
-    q = _base_debit_query(db, mode, account_id, start_date, end_date)
-    total_spend = q.with_entities(func.coalesce(func.sum(Transaction.amount), 0.0)).scalar()
+    q = _base_spend_query(db, mode, account_id, start_date, end_date)
+    total_spend = q.with_entities(func.coalesce(func.sum(_SIGNED), 0.0)).scalar()
     count = q.count()
 
     # Credits (income/deposits)
-    cq = db.query(Transaction).filter(*_mode_acct(mode, account_id), *_NOT_SPEND, Transaction.transaction_type == "credit")
+    cq = db.query(Transaction).filter(*_mode_acct(mode, account_id), *_INCOME)
     if start_date:
         cq = cq.filter(Transaction.date >= start_date)
     if end_date:
@@ -78,18 +84,19 @@ def summary(
     elif count > 0:
         result = db.query(
             func.min(Transaction.date), func.max(Transaction.date)
-        ).filter(*_mode_acct(mode, account_id), *_NOT_SPEND, Transaction.transaction_type == "debit").first()
+        ).filter(*_mode_acct(mode, account_id), *_SPEND).first()
         if result and result[0] and result[1]:
             days = max(1, (result[1] - result[0]).days + 1)
 
     # date-scoped like every other figure in this response (was all-time before, so
     # an empty range still surfaced an all-time top category)
     top_row = (
-        _base_debit_query(db, mode, account_id, start_date, end_date)
+        _base_spend_query(db, mode, account_id, start_date, end_date)
         .join(Category, Transaction.category_id == Category.id)
-        .with_entities(Category.name, func.sum(Transaction.amount).label("total"))
+        .with_entities(Category.name, func.sum(_SIGNED).label("total"))
         .group_by(Category.name)
-        .order_by(func.sum(Transaction.amount).desc())
+        .having(func.sum(_SIGNED) > 0)
+        .order_by(func.sum(_SIGNED).desc())
         .first()
     )
 
@@ -110,8 +117,8 @@ def by_day(
     end_date: Optional[date] = None,
     db: Session = Depends(get_db),
 ):
-    q = db.query(Transaction.date, func.sum(Transaction.amount).label("total")).filter(
-        *_mode_acct(mode, account_id), *_NOT_SPEND, Transaction.transaction_type == "debit"
+    q = db.query(Transaction.date, func.sum(_SIGNED).label("total")).filter(
+        *_mode_acct(mode, account_id), *_SPEND
     )
     if start_date:
         q = q.filter(Transaction.date >= start_date)
@@ -131,8 +138,8 @@ def by_week(
 ):
     q = db.query(
         func.strftime("%Y-W%W", Transaction.date).label("week"),
-        func.sum(Transaction.amount).label("total"),
-    ).filter(*_mode_acct(mode, account_id), *_NOT_SPEND, Transaction.transaction_type == "debit")
+        func.sum(_SIGNED).label("total"),
+    ).filter(*_mode_acct(mode, account_id), *_SPEND)
     if start_date:
         q = q.filter(Transaction.date >= start_date)
     if end_date:
@@ -151,8 +158,8 @@ def by_month(
 ):
     q = db.query(
         func.strftime("%Y-%m", Transaction.date).label("month"),
-        func.sum(Transaction.amount).label("total"),
-    ).filter(*_mode_acct(mode, account_id), *_NOT_SPEND, Transaction.transaction_type == "debit")
+        func.sum(_SIGNED).label("total"),
+    ).filter(*_mode_acct(mode, account_id), *_SPEND)
     if start_date:
         q = q.filter(Transaction.date >= start_date)
     if end_date:
@@ -170,9 +177,9 @@ def by_year(
     rows = (
         db.query(
             func.strftime("%Y", Transaction.date).label("year"),
-            func.sum(Transaction.amount).label("total"),
+            func.sum(_SIGNED).label("total"),
         )
-        .filter(*_mode_acct(mode, account_id), *_NOT_SPEND, Transaction.transaction_type == "debit")
+        .filter(*_mode_acct(mode, account_id), *_SPEND)
         .group_by("year")
         .order_by("year")
         .all()
@@ -191,15 +198,18 @@ def by_category(
     q = db.query(
         Category.name,
         Category.color,
-        func.sum(Transaction.amount).label("total"),
+        func.sum(_SIGNED).label("total"),
     ).join(Transaction, Transaction.category_id == Category.id).filter(
-        *_mode_acct(mode, account_id), *_NOT_SPEND, Transaction.transaction_type == "debit"
+        *_mode_acct(mode, account_id), *_SPEND
     )
     if start_date:
         q = q.filter(Transaction.date >= start_date)
     if end_date:
         q = q.filter(Transaction.date <= end_date)
-    rows = q.group_by(Category.name, Category.color).order_by(func.sum(Transaction.amount).desc()).all()
+    # a refund landing in a later period than its purchase can leave a category
+    # net-negative for that period — it can't be drawn as a share, so drop it
+    rows = (q.group_by(Category.name, Category.color).having(func.sum(_SIGNED) > 0)
+            .order_by(func.sum(_SIGNED).desc()).all())
 
     grand_total = sum(float(r.total) for r in rows) or 1.0
     return [
@@ -225,15 +235,15 @@ def insights(
 
     # --- spend by category ---
     cat_rows = (
-        db.query(Category.name, func.sum(Transaction.amount).label("total"))
+        db.query(Category.name, func.sum(_SIGNED).label("total"))
         .join(Transaction, Transaction.category_id == Category.id)
-        .filter(*_mode_acct(mode, account_id), *_NOT_SPEND, Transaction.transaction_type == "debit")
+        .filter(*_mode_acct(mode, account_id), *_SPEND)
     )
     if start_date:
         cat_rows = cat_rows.filter(Transaction.date >= start_date)
     if end_date:
         cat_rows = cat_rows.filter(Transaction.date <= end_date)
-    cat_rows = cat_rows.group_by(Category.name).order_by(func.sum(Transaction.amount).desc()).all()
+    cat_rows = cat_rows.group_by(Category.name).having(func.sum(_SIGNED) > 0).order_by(func.sum(_SIGNED).desc()).all()
 
     total_spend = sum(float(r.total) for r in cat_rows) or 1.0
 
@@ -262,7 +272,7 @@ def insights(
 
     # --- credits / income ---
     cq = db.query(func.coalesce(func.sum(Transaction.amount), 0.0), func.count(Transaction.id)).filter(
-        *_mode_acct(mode, account_id), *_NOT_SPEND, Transaction.transaction_type == "credit"
+        *_mode_acct(mode, account_id), *_INCOME
     )
     if start_date:
         cq = cq.filter(Transaction.date >= start_date)
@@ -332,8 +342,8 @@ def weekly_velocity(
     db: Session = Depends(get_db),
 ):
     rows = (
-        db.query(Transaction.date, Transaction.amount)
-        .filter(*_mode_acct(mode, account_id), *_NOT_SPEND, Transaction.transaction_type == "debit")
+        db.query(Transaction.date, _SIGNED.label("amount"))
+        .filter(*_mode_acct(mode, account_id), *_SPEND)
     )
     if start_date:
         rows = rows.filter(Transaction.date >= start_date)
@@ -409,11 +419,11 @@ def top_merchants(
         db.query(
             Transaction.description,
             func.coalesce(Category.name, "Uncategorized").label("category"),
-            func.sum(Transaction.amount).label("total"),
-            func.count(Transaction.id).label("cnt"),
+            func.sum(_SIGNED).label("total"),
+            func.count(case((Transaction.transaction_type == "debit", 1))).label("cnt"),
         )
         .outerjoin(Category, Transaction.category_id == Category.id)
-        .filter(*_mode_acct(mode, account_id), *_NOT_SPEND, Transaction.transaction_type == "debit")
+        .filter(*_mode_acct(mode, account_id), *_SPEND)
     )
     if start_date:
         q = q.filter(Transaction.date >= start_date)
@@ -421,7 +431,8 @@ def top_merchants(
         q = q.filter(Transaction.date <= end_date)
     rows = (
         q.group_by(Transaction.description, Category.name)
-        .order_by(func.sum(Transaction.amount).desc())
+        .having(func.sum(_SIGNED) > 0)
+        .order_by(func.sum(_SIGNED).desc())
         .limit(limit)
         .all()
     )
@@ -431,7 +442,7 @@ def top_merchants(
             category=r.category,
             total=round(float(r.total), 2),
             count=r.cnt,
-            avg_per_txn=round(float(r.total) / r.cnt, 2),
+            avg_per_txn=round(float(r.total) / max(r.cnt, 1), 2),
         )
         for r in rows
     ]
@@ -537,7 +548,7 @@ def income_monthly(
             func.strftime("%Y-%m", Transaction.date).label("month"),
             func.sum(Transaction.amount).label("total"),
         )
-        .filter(*_mode_acct(mode, account_id), *_NOT_SPEND, Transaction.transaction_type == "credit")
+        .filter(*_mode_acct(mode, account_id), *_INCOME)
         .group_by("month")
         .order_by("month")
         .all()
@@ -564,7 +575,7 @@ def income_sources(
 ):
     q = (
         db.query(Transaction.description, func.sum(Transaction.amount).label("total"))
-        .filter(*_mode_acct(mode, account_id), *_NOT_SPEND, Transaction.transaction_type == "credit")
+        .filter(*_mode_acct(mode, account_id), *_INCOME)
     )
     if start_date:
         q = q.filter(Transaction.date >= start_date)
@@ -606,15 +617,15 @@ def savings_trajectory(
             func.strftime("%Y-%m", Transaction.date).label("month"),
             func.sum(Transaction.amount).label("total"),
         )
-        .filter(*_mode_acct(mode, account_id), *_NOT_SPEND, Transaction.transaction_type == "credit")
+        .filter(*_mode_acct(mode, account_id), *_INCOME)
         .group_by("month").order_by("month").all()
     )
     spend_rows = (
         db.query(
             func.strftime("%Y-%m", Transaction.date).label("month"),
-            func.sum(Transaction.amount).label("total"),
+            func.sum(_SIGNED).label("total"),
         )
-        .filter(*_mode_acct(mode, account_id), *_NOT_SPEND, Transaction.transaction_type == "debit")
+        .filter(*_mode_acct(mode, account_id), *_SPEND)
         .group_by("month").order_by("month").all()
     )
     income_map = {r.month: float(r.total) for r in income_rows}
@@ -658,18 +669,17 @@ def wallet(
         return float(_filtered(q).with_entities(func.coalesce(func.sum(Transaction.amount), 0.0)).scalar())
 
     # Real money in: credits that aren't investment redemptions (your own money returning)
-    loaded = _sum(base.filter(Transaction.transaction_type == "credit", Transaction.is_investment == False))
+    # a refund lowers `spent` below rather than counting as money loaded
+    loaded = _sum(base.filter(Transaction.transaction_type == "credit", Transaction.is_investment == False,
+                              Transaction.is_refund == False))
     topups = _sum(base.filter(Transaction.transaction_type == "credit",
                               Transaction.is_internal_transfer == True, Transaction.is_investment == False))
     invested = _sum(base.filter(Transaction.transaction_type == "debit", Transaction.is_investment == True))
     card_bills = _sum(base.filter(Transaction.transaction_type == "debit", Transaction.is_card_payment == True))
     taxes = _sum(base.filter(Transaction.transaction_type == "debit", Transaction.is_tax == True))
 
-    spend_q = _filtered(base.filter(
-        Transaction.transaction_type == "debit",
-        *_NOT_SPEND,
-    ))
-    spent = float(spend_q.with_entities(func.coalesce(func.sum(Transaction.amount), 0.0)).scalar())
+    spend_q = _filtered(base.filter(*_SPEND))
+    spent = float(spend_q.with_entities(func.coalesce(func.sum(_SIGNED), 0.0)).scalar())
     spend_txns = spend_q.count()
 
     return WalletSummary(

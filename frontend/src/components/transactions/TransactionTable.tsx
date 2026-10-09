@@ -1,6 +1,6 @@
 import type { Transaction } from '../../types';
 import type { SortField, SortDir } from '../../hooks/useTransactions';
-import { useSetTransfer, useSetPoker } from '../../hooks/useTransactions';
+import { useSetTransfer, useSetPoker, useSetRefund } from '../../hooks/useTransactions';
 import { useSetInvestment } from '../../hooks/useInvestments';
 import { formatDate, formatCurrency } from '../../utils/formatters';
 import LoadingSpinner from '../shared/LoadingSpinner';
@@ -43,8 +43,10 @@ function SortHeader({
 function txnKind(t: Transaction): { label: string; cls: string } {
   if (t.is_investment) return { label: '📈 Investment', cls: 'bg-indigo-50 text-indigo-600' };
   if (t.bucket === 'poker') return { label: '🃏 Poker', cls: 'bg-purple-100 text-purple-700' };
+  if (t.bucket === 'refunded') return { label: '↩ Refunded', cls: 'bg-teal-100 text-teal-700' };
   if (t.is_internal_transfer) return { label: '↔ Transfer', cls: 'bg-slate-100 text-slate-500' };
   if (t.is_card_payment) return { label: 'Card payment', cls: 'bg-sky-100 text-sky-700' };
+  if (t.is_refund) return { label: '↩ Refund', cls: 'bg-teal-100 text-teal-700' };
   if (t.transaction_type === 'credit') return { label: 'Income', cls: 'bg-emerald-100 text-emerald-700' };
   return { label: 'Spend', cls: 'bg-amber-100 text-amber-700' };
 }
@@ -53,6 +55,7 @@ export default function TransactionTable({ transactions, isLoading, total, total
   const setInvestment = useSetInvestment();
   const setTransfer = useSetTransfer();
   const setPoker = useSetPoker();
+  const setRefund = useSetRefund();
 
   if (isLoading) {
     return (
@@ -134,6 +137,16 @@ export default function TransactionTable({ transactions, isLoading, total, total
                         {txn.bucket === 'poker' ? 'unmark poker' : 'mark poker'}
                       </button>
                     )}
+                    {/* Mark/unmark refund — money back for an earlier spend (incl. a friend paying you back) */}
+                    {txn.transaction_type === 'credit' && !txn.is_investment && !txn.is_internal_transfer && txn.bucket == null && (
+                      <button
+                        onClick={() => setRefund.mutate({ txnId: txn.id, value: !txn.is_refund })}
+                        className="flex-shrink-0 text-[10px] text-slate-400 hover:text-teal-600 hover:underline"
+                        title={txn.is_refund ? 'Count as income again' : 'Money back for an earlier spend (a refund, or a friend paying you back) — reduce spend instead of counting as income'}
+                      >
+                        {txn.is_refund ? 'unmark refund' : 'mark refund'}
+                      </button>
+                    )}
                   </div>
                 </td>
                 <td className="px-4 py-3">
@@ -152,7 +165,7 @@ export default function TransactionTable({ transactions, isLoading, total, total
                   )}
                 </td>
                 <td className={`px-4 py-3 text-right font-medium ${
-                  txn.is_internal_transfer || txn.is_investment
+                  txn.is_internal_transfer || txn.is_investment || txn.bucket === 'refunded'
                     ? 'text-slate-400'
                     : txn.transaction_type === 'debit' ? 'text-red-600' : 'text-green-600'
                 }`}>

@@ -7,10 +7,11 @@ from app.utils.transfers import is_internal_transfer
 from app.utils.investments import is_investment, investment_keywords
 from app.utils.card_payments import is_card_payment
 from app.utils.taxes import is_tax
+from app.utils.refunds import is_refund
 from app.config import settings
 
 # Parser SOURCE_NAMEs that come from a credit-card statement (not a bank account).
-_CARD_SOURCES = {"hdfc_card", "sbi_card", "axis_card", "amex_card"}
+CARD_SOURCES = {"hdfc_card", "sbi_card", "axis_card", "amex_card"}
 
 
 def normalize_and_insert(
@@ -51,16 +52,19 @@ def normalize_and_insert(
             internal = True
         # investments flow both ways: SIP purchases (debit) and redemptions (credit)
         investment = is_investment(raw.description, inv_keywords)
+        # A refund (card merchant refund, fee reversal, reversed UPI payment) nets out
+        # of spend rather than counting as income.
+        is_card_source = raw.source in CARD_SOURCES
+        refund = not (internal or investment) and is_refund(raw.description, raw.transaction_type, is_card_source)
         # Card-bill settlements aren't consumption or income. Two cases:
         #  - a debit on a *bank* account paying a card (CRED CLUB, …)
-        #  - any credit on a *card* statement (payment received, cashback, refund) —
+        #  - any other credit on a *card* statement (payment received, cashback) —
         #    these settle the card, they are not real income.
         # A cashback *reversal* (a card debit clawing one back) goes in the same bucket
         # as the cashback it undoes, so neither side touches spend.
-        is_card_source = raw.source in _CARD_SOURCES
         card_payment = (
             (raw.transaction_type == "debit" and is_card_payment(raw.description))
-            or (is_card_source and raw.transaction_type == "credit")
+            or (is_card_source and raw.transaction_type == "credit" and not refund)
             or (is_card_source and "CASHBACK" in raw.description.upper())
         )
 
@@ -82,6 +86,7 @@ def normalize_and_insert(
             is_investment=investment,
             is_card_payment=card_payment,
             is_tax=tax,
+            is_refund=refund,
             bucket=bucket,
             file_hash=file_hash,
             row_hash=rh,

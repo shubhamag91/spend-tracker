@@ -6,6 +6,7 @@ from app.ingestion.normalizer import normalize_and_insert
 from app.models.transaction import IngestLog
 from app.utils.dedup import file_hash as compute_file_hash
 from app.utils.interbank import reconcile_internal_transfers
+from app.utils.refunds import pair_full_refunds
 from app.utils.pdf_decrypt import unlock_if_encrypted
 from app.utils.file_naming import rename_to_statement_date
 
@@ -54,6 +55,7 @@ def run_ingestion(
         # Re-pair cross-account transfers now that this file's rows are in.
         if inserted:
             reconcile_internal_transfers(db, data_mode)
+            pair_full_refunds(db, data_mode)
         if rename_on_success:
             new_path = rename_to_statement_date(filepath, raw_txns)
             log.filename = Path(new_path).name

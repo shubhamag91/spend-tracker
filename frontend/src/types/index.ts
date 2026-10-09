@@ -39,6 +39,7 @@ export interface Transaction {
   is_investment: boolean;
   is_card_payment: boolean;
   is_tax: boolean;
+  is_refund: boolean;
   bucket: string | null;
   created_at: string;
   category: { id: number; name: string; color: string } | null;

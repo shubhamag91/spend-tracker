@@ -21,12 +21,14 @@ _ADDITIVE_COLUMNS = [
     ("subscription_rules", "monthly_amount", "REAL"),
     ("investment_rules", "label", "TEXT"),
     ("ingest_log", "statement_date", "DATE"),
+    ("transactions", "is_refund", "BOOLEAN NOT NULL DEFAULT 0"),
 ]
 
 
 def run_migrations(engine: Engine) -> None:
     inspector = inspect(engine)
     existing_tables = set(inspector.get_table_names())
+    added = set()
     with engine.begin() as conn:
         for table, column, ddl in _ADDITIVE_COLUMNS:
             if table not in existing_tables:
@@ -35,7 +37,35 @@ def run_migrations(engine: Engine) -> None:
             if column not in cols:
                 logger.info("migration: adding %s.%s", table, column)
                 conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}"))
+                added.add((table, column))
+    if ("transactions", "is_refund") in added:
+        _backfill_refunds(engine)
     _drop_subscription_keyword_unique(engine)
+
+
+def _backfill_refunds(engine: Engine) -> None:
+    """Classify existing credits as refunds once, when the column first appears.
+    Card refunds were previously lumped in with card payments, so they move out of
+    that bucket. Manually-bucketed rows (poker, marked transfers) are left alone."""
+    from sqlalchemy.orm import Session
+    from app.ingestion.normalizer import CARD_SOURCES
+    from app.models.transaction import Transaction
+    from app.utils.refunds import is_refund, pair_full_refunds
+    with Session(engine) as db:
+        n = 0
+        for t in db.query(Transaction).filter(
+            Transaction.transaction_type == "credit", Transaction.bucket.is_(None),
+            Transaction.is_internal_transfer == False, Transaction.is_investment == False,
+        ):
+            card = t.source in CARD_SOURCES
+            if is_refund(t.description, t.transaction_type, card):
+                t.is_refund = True
+                if card:
+                    t.is_card_payment = False
+                n += 1
+        db.commit()
+        pairs = pair_full_refunds(db, "real")
+    logger.info("migration: marked %d existing credits as refunds, %d cancelling a purchase", n, pairs)
 
 
 def _drop_subscription_keyword_unique(engine: Engine) -> None:

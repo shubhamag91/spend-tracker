@@ -24,6 +24,9 @@ class Transaction(Base):
     is_card_payment: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     # tax challans (income/advance tax) — money out, but not consumption; own bucket
     is_tax: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    # money handed back against an earlier spend (a card merchant refund, a fee reversal,
+    # a reversed UPI payment) — a credit that nets out of spend instead of counting as income
+    is_refund: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     # optional named bucket (e.g. "poker") — money that's neither spend nor income;
     # bucketed rows also carry is_internal_transfer=True so every spend/income query excludes them.
     bucket: Mapped[Optional[str]] = mapped_column(String, nullable=True)

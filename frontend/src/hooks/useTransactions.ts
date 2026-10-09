@@ -79,3 +79,17 @@ export function useSetPoker() {
     },
   });
 }
+
+// Mark/unmark a credit as a refund — money back for an earlier spend (a merchant
+// refund, or a friend paying you back). Moves it from income to reducing spend.
+export function useSetRefund() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ txnId, value }: { txnId: number; value: boolean }) =>
+      client.patch(`/transactions/${txnId}/refund`, null, { params: { is_refund: value } }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['transactions'] });
+      qc.invalidateQueries({ queryKey: ['analytics'] });
+    },
+  });
+}

@@ -286,3 +286,26 @@ def test_amex_upi_bill_payment_is_a_card_payment():
     assert is_card_payment("UPI-AMERICAN EXPRESS-AEBC379861163002007@SC-SCBL0036051-650016573552-PAID VIA CRED")
     # a hex VPA id that happens to contain "aebc" is an ordinary payment
     assert not is_card_payment("UPI/110740446752/ From:f42aebc08b7304792bff34bcadc0d6ba6@ybl/ To:shop@okaxis")
+
+
+def test_refund_classification():
+    """Card credits split three ways: bill payments and cashback settle the card; any
+    other card credit is a refund. On a bank only an explicitly-labelled refund counts."""
+    from app.utils.refunds import is_refund
+    card = lambda d: is_refund(d, "credit", is_card_source=True)
+    bank = lambda d: is_refund(d, "credit", is_card_source=False)
+    # bill payments, as each issuer prints them
+    for d in ["PAYMENT RECEIVED 000DP2161688STIITP1BWM4", "PAYMENT RECEIVED. THANK YOU",
+              "BBPS PAYMENT RECEIVED - DP216231SU5T2962YSYZ", "PAYMENT RECEIVED (blank in statement)",
+              "BPPY CC PAYMENT DP216065J4RTX2IGDI1 (Ref# ST260660083000010251360)"]:
+        assert not card(d), d
+    assert not card("10% Swiggy CashBack") and not card("CARD CASHBACK CREDIT")
+    # merchant refunds and fee reversals
+    for d in ["TUI MALAYSIAKUALA LUMPUR", "RAZ*Jockey Bengaluru KA IN", "SBR ANNUAL FEE REVERSA(EXCL TAX 179.82)",
+              "IGST CR @ 18.00%", "1% on all DCC Transaction REV (Ref# ST260870084000011026720)"]:
+        assert card(d), d
+    assert bank("REV:UPI/662328744075/ From:XXXXXX7369@yescred/To:planirudh@ybl")
+    assert bank("UPI-IRCTC CF-IRCTC.CF@HDFCBANK-HDFC0000001-101925172681-UPI REFUND")
+    assert not bank("ACH C- OIL AND NATURAL GAS-2049597")            # a dividend is income
+    assert not bank("NEFT CR-ITD INCOME TAX REFUND-SHUBHAM AGARWAL")  # a tax refund isn't spend coming back
+    assert not is_refund("TUI MALAYSIAKUALA LUMPUR", "debit", is_card_source=True)
