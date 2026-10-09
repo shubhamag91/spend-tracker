@@ -33,6 +33,9 @@ _CREDIT_KEYWORDS = ("PAYMENT RECEIVED", "THANK YOU", "CASHBACK", "REFUND",
 
 class AmexCardParser(BaseParser):
     SOURCE_NAME = "amex_card"
+    # "Statement Period From May 3 to June 2, 2026" — the period ends on the statement date
+    STATEMENT_DATE_RE = re.compile(r"Statement Period From .+? to ([A-Za-z]+ \d{1,2}, \d{4})")
+    STATEMENT_DATE_FORMAT = "%B %d, %Y"
 
     def can_parse(self, filepath: str, headers: List[str]) -> bool:
         if Path(filepath).suffix.lower() != ".pdf":

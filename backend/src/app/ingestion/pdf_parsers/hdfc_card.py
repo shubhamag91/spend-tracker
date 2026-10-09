@@ -37,6 +37,9 @@ _CREDIT_KEYWORDS = ("CASHBACK", "CASH BACK", "REFUND", "REVERSAL", "REVERSED",
 
 class HdfcCardParser(BaseParser):
     SOURCE_NAME = "hdfc_card"
+    # "Statement Date 16 Aug, 2026"
+    STATEMENT_DATE_RE = re.compile(r"Statement Date\s+(\d{1,2} [A-Za-z]{3}, \d{4})")
+    STATEMENT_DATE_FORMAT = "%d %b, %Y"
 
     def can_parse(self, filepath: str, headers: List[str]) -> bool:
         if Path(filepath).suffix.lower() != ".pdf":

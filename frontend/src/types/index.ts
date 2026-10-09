@@ -23,6 +23,8 @@ export interface AccountStatus {
   earliest_transaction_date: string | null;
   latest_transaction_date: string | null;
   transaction_count: number;
+  file_types: string[];
+  last_statement_date: string | null;
 }
 
 export interface Transaction {

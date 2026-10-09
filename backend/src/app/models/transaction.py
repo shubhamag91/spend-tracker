@@ -52,5 +52,7 @@ class IngestLog(Base):
     rows_inserted: Mapped[int] = mapped_column(Integer, default=0)
     rows_skipped: Mapped[int] = mapped_column(Integer, default=0)
     status: Mapped[str] = mapped_column(String, nullable=False, default="pending")
+    # when the issuer generated the statement (card statements print it); null if unknown
+    statement_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
     error_message: Mapped[Optional[str]] = mapped_column(String, nullable=True)
     ingested_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)

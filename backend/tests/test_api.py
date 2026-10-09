@@ -725,17 +725,29 @@ def test_accounts_status(client):
     db.add_all([a, b]); db.commit(); db.refresh(a); db.refresh(b)
     db.add_all([
         Transaction(date=date(2025, 6, 22), amount=100.0, transaction_type="debit", description="x",
-                    source="t", data_mode="real", row_hash="st1", account_id=a.id),
+                    source="t", data_mode="real", row_hash="st1", account_id=a.id, file_hash="fh_xls"),
         Transaction(date=date(2025, 6, 20), amount=50.0, transaction_type="debit", description="y",
-                    source="t", data_mode="real", row_hash="st2", account_id=a.id),
+                    source="t", data_mode="real", row_hash="st2", account_id=a.id, file_hash="fh_pdf"),
+        Transaction(date=date(2025, 5, 10), amount=20.0, transaction_type="debit", description="z",
+                    source="t", data_mode="real", row_hash="st3", account_id=a.id, file_hash="fh_old"),
+        IngestLog(filename="Statement_June.XLS", file_hash="fh_xls", parser_used="xlsx", status="success"),
+        IngestLog(filename="2025-06-01.pdf", file_hash="fh_pdf", parser_used="hdfc_card", status="success",
+                  statement_date=date(2025, 6, 16)),
+        IngestLog(filename="2025-05-01.pdf", file_hash="fh_old", parser_used="hdfc_card", status="success",
+                  statement_date=date(2025, 5, 16)),
     ])
     db.commit(); db.close()
 
     status = {s["name"]: s for s in client.get("/api/accounts/status?mode=real").json()}
     assert status["HDFC"]["latest_transaction_date"] == "2025-06-22"
-    assert status["HDFC"]["transaction_count"] == 2
+    assert status["HDFC"]["transaction_count"] == 3
+    # the newest statement's generation date, not the newest transaction
+    assert status["HDFC"]["last_statement_date"] == "2025-06-16"
+    # the statement formats behind the account, lower-cased and de-duplicated
+    assert status["HDFC"]["file_types"] == ["pdf", "xls"]
     # an account with no transactions still appears, with null date
     assert status["Amex"]["latest_transaction_date"] is None and status["Amex"]["transaction_count"] == 0
+    assert status["Amex"]["file_types"] == [] and status["Amex"]["last_statement_date"] is None
 
 
 def test_tax_challans_excluded_from_spend(client):

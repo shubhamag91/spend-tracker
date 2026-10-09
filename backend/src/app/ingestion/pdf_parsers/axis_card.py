@@ -30,6 +30,9 @@ _TXN_RE = re.compile(
 
 class AxisCardParser(BaseParser):
     SOURCE_NAME = "axis_card"
+    # a header row ending "... Statement Generation Date"; that value is the last date on the next line
+    STATEMENT_DATE_RE = re.compile(r"Statement Generation Date\s*\n.*(\d{2}/\d{2}/\d{4})")
+    STATEMENT_DATE_FORMAT = "%d/%m/%Y"
 
     def can_parse(self, filepath: str, headers: List[str]) -> bool:
         if Path(filepath).suffix.lower() != ".pdf":

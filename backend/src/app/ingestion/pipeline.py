@@ -45,6 +45,7 @@ def run_ingestion(
         log.parser_used = parser.SOURCE_NAME
         raw_txns = parser.parse(parse_path)
         log.rows_parsed = len(raw_txns)
+        log.statement_date = parser.statement_date(parse_path)
 
         inserted, skipped = normalize_and_insert(raw_txns, db, fhash, data_mode, account_id)
         log.rows_inserted = inserted

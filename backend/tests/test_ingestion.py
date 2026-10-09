@@ -203,3 +203,25 @@ def test_merchant_drops_trailing_note_noise():
     # payee field present; trailing "PAID VIA CRED" must not win
     d = "UPI-HARI SINGH-PAYTM.S1TRCRY@PTY-YESB0MCHUPI-648015132598-PAID VIA CRED"
     assert normalize_merchant(d) == "HARI SINGH"
+
+
+def test_card_parsers_read_statement_generation_date():
+    """Each issuer prints the statement date its own way; bank parsers have none."""
+    from app.ingestion.pdf_parsers.hdfc_card import HdfcCardParser
+    from app.ingestion.pdf_parsers.sbi_card import SbiCardParser
+    from app.ingestion.pdf_parsers.axis_card import AxisCardParser
+    from app.ingestion.pdf_parsers.amex_card import AmexCardParser
+    from app.ingestion.pdf_parsers.statement import PdfStatementParser
+    assert HdfcCardParser().statement_date_from_text(
+        "KE BALAJI Statement Date 16 Aug, 2026\nBilling Period 17 Jul, 2026 - 16 Aug, 2026") == date(2026, 8, 16)
+    # SBI: the period's end, not the last transaction (29 Jul on this statement)
+    assert SbiCardParser().statement_date_from_text(
+        "for Statement Period: 04 Jul 26 to 03 Aug 26\n29 Jul 26 SWIGGY 300.00 D") == date(2026, 8, 3)
+    # Axis: the generation date is the last value on the line under the header, after the due date
+    assert AxisCardParser().statement_date_from_text(
+        "Total Payment Due Minimum Payment Due Statement Period Payment Due Date Statement Generation Date\n"
+        "529.82 Dr 100.00 Dr 14/07/2026 - 12/08/2026 01/09/2026 12/08/2026") == date(2026, 8, 12)
+    assert AmexCardParser().statement_date_from_text(
+        "Statement Period From May 3 to June 2, 2026") == date(2026, 6, 2)
+    assert HdfcCardParser().statement_date_from_text("no date here") is None
+    assert PdfStatementParser().statement_date_from_text("Statement Date 16 Aug, 2026") is None

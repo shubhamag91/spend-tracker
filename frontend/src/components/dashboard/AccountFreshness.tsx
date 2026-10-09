@@ -34,10 +34,12 @@ export default function AccountFreshness() {
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
         {withDays.map((a) => {
           const f = freshness(a.days);
+          // statement formats this account was loaded from; rows with no file were typed in by hand
+          const formats = a.file_types.length ? a.file_types.map((t) => `.${t}`) : a.transaction_count ? ['manual'] : [];
           return (
             <div key={a.id} className="flex items-center gap-2.5 rounded-xl border border-slate-100 px-3 py-2">
               <span className={`w-2.5 h-2.5 rounded-full flex-shrink-0 ${f.dot}`} title={f.label} />
-              <div className="min-w-0">
+              <div className="min-w-0 flex-1">
                 <p className="text-sm font-medium text-slate-700 truncate">
                   {a.name} <span className="text-[10px] text-slate-400 uppercase">{a.type}</span>
                 </p>
@@ -48,7 +50,19 @@ export default function AccountFreshness() {
                     </>
                   ) : 'no transactions'}
                 </p>
+                {a.last_statement_date && (
+                  <p className="text-xs text-slate-400">Last statement generated {formatDate(a.last_statement_date)}</p>
+                )}
               </div>
+              {formats.length > 0 && (
+                <div className="flex gap-1 flex-shrink-0" title="Statement file type">
+                  {formats.map((t) => (
+                    <span key={t} className="text-[10px] font-medium text-slate-500 bg-slate-100 rounded-md px-1.5 py-0.5">
+                      {t}
+                    </span>
+                  ))}
+                </div>
+              )}
             </div>
           );
         })}

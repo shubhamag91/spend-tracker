@@ -1,9 +1,12 @@
+from collections import defaultdict
+from datetime import date
+from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, and_
 from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models.account import Account
-from app.models.transaction import Transaction
+from app.models.transaction import Transaction, IngestLog
 from app.schemas.account import AccountOut, AccountCreate, AccountUpdate, AccountStatus
 
 router = APIRouter(prefix="/accounts", tags=["accounts"])
@@ -39,12 +42,30 @@ def accounts_status(mode: str = Query("real", pattern="^(real|demo)$"), db: Sess
             return _dt.strptime(v[:10], "%Y-%m-%d").date()
         return v
 
+    # which statement formats each account's data came from, and (for cards) when the
+    # latest statement was generated — both via the ingest log of the account's files
+    file_types: dict[int, set[str]] = defaultdict(set)
+    last_statement: dict[int, date] = {}
+    for account_id, filename, stmt_date in (
+        db.query(Transaction.account_id, IngestLog.filename, IngestLog.statement_date)
+        .join(IngestLog, IngestLog.file_hash == Transaction.file_hash)
+        .filter(Transaction.data_mode == mode, Transaction.account_id.isnot(None))
+        .distinct()
+        .all()
+    ):
+        ext = Path(filename).suffix.lower().lstrip(".")
+        if ext:
+            file_types[account_id].add(ext)
+        if stmt_date:
+            last_statement[account_id] = max(stmt_date, last_statement.get(account_id, stmt_date))
+
     out = []
     for acct, earliest, latest, count in rows:
         out.append(AccountStatus(
             id=acct.id, name=acct.name, type=acct.type, last4=acct.last4,
             earliest_transaction_date=_as_date(earliest), latest_transaction_date=_as_date(latest),
-            transaction_count=count,
+            transaction_count=count, file_types=sorted(file_types.get(acct.id, ())),
+            last_statement_date=last_statement.get(acct.id),
         ))
     return out
 

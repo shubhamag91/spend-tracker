@@ -27,6 +27,9 @@ _TXN_RE = re.compile(
 
 class SbiCardParser(BaseParser):
     SOURCE_NAME = "sbi_card"
+    # "for Statement Period: 04 Jul 26 to 03 Aug 26" — the period ends on the statement date
+    STATEMENT_DATE_RE = re.compile(r"Statement Period:\s*\d{2} [A-Za-z]{3} \d{2} to (\d{2} [A-Za-z]{3} \d{2})")
+    STATEMENT_DATE_FORMAT = "%d %b %y"
 
     def can_parse(self, filepath: str, headers: List[str]) -> bool:
         if Path(filepath).suffix.lower() != ".pdf":
