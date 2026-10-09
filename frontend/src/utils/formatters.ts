@@ -9,6 +9,17 @@ export function formatCurrency(amount: number): string {
   }).format(amount);
 }
 
+// ₹4.2Cr / ₹3.5L / ₹12k — for chart axes, where full figures crowd out the plot
+export function formatCompactINR(v: number): string {
+  if (!Number.isFinite(v)) return '₹0';
+  const sign = v < 0 ? '-' : '';
+  const a = Math.abs(v);
+  if (a >= 1e7) return `${sign}₹${(a / 1e7).toFixed(1)}Cr`;
+  if (a >= 1e5) return `${sign}₹${(a / 1e5).toFixed(1)}L`;
+  if (a >= 1e3) return `${sign}₹${Math.round(a / 1e3)}k`;
+  return `${sign}₹${a}`;
+}
+
 export function formatDate(dateStr: string): string {
   try {
     return format(parseISO(dateStr), 'dd MMM yyyy');

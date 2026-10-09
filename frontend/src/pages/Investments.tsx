@@ -5,6 +5,7 @@ import {
   useCreateInvestmentRule, useDeleteInvestmentRule, useSetInvestment,
 } from '../hooks/useInvestments';
 import InvestmentMonthlyChart from '../components/charts/InvestmentMonthlyChart';
+import NetWorthChart from '../components/charts/NetWorthChart';
 import { useSelectedAccountId } from '../store/selectedAccount';
 import { useTransactions, type SortField, type SortDir } from '../hooks/useTransactions';
 import { useByDay } from '../hooks/useAnalytics';
@@ -90,6 +91,10 @@ export default function Investments() {
           <p className="text-sm text-slate-400 mt-0.5">Tracked separately from spend — money moved into investments, not consumed.</p>
         </div>
       </div>
+
+      {/* Net worth from the user's own sheet — real figures only, so hidden in demo mode.
+          Sits above the date filter because it always shows the full history. */}
+      {mode === 'real' && <NetWorthChart />}
 
       <DateRangeFilter selected={range} onChange={setRange} dataBounds={dataBounds} />
 

@@ -960,3 +960,31 @@ def test_rent_paid_early_counts_in_the_month_it_is_for(client):
     assert sep["total_spend"] == 40000.0
     # the day-level view still shows when the money actually left
     assert {d["label"] for d in client.get("/api/analytics/by-day?mode=real").json()} == {"2026-08-01", "2026-08-20", "2026-08-31"}
+
+
+def test_net_worth_import_replaces_snapshots(client, tmp_path):
+    from tests.test_ingestion import _net_worth_workbook
+    first = _net_worth_workbook(tmp_path / "a.xlsx", [("24 Dec", 10.0), ("11 Apr19", 20.0), ("9oct26", 30.0)])
+    with open(first, "rb") as f:
+        r = client.post("/api/net-worth/import", files={"file": ("Investment.xlsx", f)})
+    assert r.status_code == 200
+    assert r.json() == {"imported": 3, "skipped": ["Credits to the account"],
+                        "first_date": "2018-12-24", "last_date": "2026-10-09"}
+    assert client.get("/api/net-worth").json() == [
+        {"date": "2018-12-24", "total": 10.0, "sheet_tab": "24 Dec"},
+        {"date": "2019-04-11", "total": 20.0, "sheet_tab": "11 Apr19"},
+        {"date": "2026-10-09", "total": 30.0, "sheet_tab": "9oct26"},
+    ]
+    # the sheet is the whole history, so a re-import replaces rather than merges
+    second = _net_worth_workbook(tmp_path / "b.xlsx", [("9oct26", 35.0)])
+    with open(second, "rb") as f:
+        client.post("/api/net-worth/import", files={"file": ("Investment.xlsx", f)})
+    assert client.get("/api/net-worth").json() == [{"date": "2026-10-09", "total": 35.0, "sheet_tab": "9oct26"}]
+
+
+def test_net_worth_import_rejects_other_files(client):
+    r = client.post("/api/net-worth/import", files={"file": ("nw.csv", b"date,total\n")})
+    assert r.status_code == 400
+    r = client.post("/api/net-worth/import", files={"file": ("nw.xlsx", b"not a workbook")})
+    assert r.status_code == 400
+    assert client.get("/api/net-worth").json() == []

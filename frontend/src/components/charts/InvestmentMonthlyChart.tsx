@@ -1,21 +1,11 @@
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend,
 } from 'recharts';
-import { formatCurrency } from '../../utils/formatters';
+import { formatCurrency, formatCompactINR } from '../../utils/formatters';
 import type { InvestmentMonthly } from '../../hooks/useInvestments';
 
 const INVESTED = '#6d6af0';   // indigo
 const RETURNS = '#4f9e7e';    // muted green
-
-function compactInr(v: number) {
-  if (!Number.isFinite(v)) return '₹0';
-  const sign = v < 0 ? '-' : '';
-  const a = Math.abs(v);
-  if (a >= 1e7) return `${sign}₹${(a / 1e7).toFixed(1)}Cr`;
-  if (a >= 1e5) return `${sign}₹${(a / 1e5).toFixed(1)}L`;
-  if (a >= 1e3) return `${sign}₹${Math.round(a / 1e3)}k`;
-  return `${sign}₹${a}`;
-}
 
 const CustomTooltip = ({ active, payload, label }: any) => {
   if (!active || !payload?.length) return null;
@@ -78,7 +68,7 @@ export default function InvestmentMonthlyChart({ monthly, selected, onSelect }: 
           <BarChart data={data} margin={{ top: 5, right: 8, left: 0, bottom: 0 }} barGap={2} barCategoryGap="34%">
             <CartesianGrid strokeDasharray="3 3" stroke="#1e2940" vertical={false} />
             <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#94a3b8' }} axisLine={false} tickLine={false} />
-            <YAxis tick={{ fontSize: 11, fill: '#94a3b8' }} axisLine={false} tickLine={false} tickFormatter={compactInr} width={52} />
+            <YAxis tick={{ fontSize: 11, fill: '#94a3b8' }} axisLine={false} tickLine={false} tickFormatter={formatCompactINR} width={52} />
             <Tooltip content={<CustomTooltip />} cursor={{ fill: '#1e2940' }} />
             <Legend wrapperStyle={{ fontSize: 12 }} iconType="circle" iconSize={9} />
             <Bar dataKey="invested" name="Invested" fill={INVESTED} radius={[3, 3, 0, 0]} />

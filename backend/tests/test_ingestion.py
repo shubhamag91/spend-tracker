@@ -330,3 +330,43 @@ def test_billing_month_follows_the_narration():
     # a month name far from the payment date, or inside a word, isn't a billing period
     assert billing_month("UPI-MAYANK KUMAR-OCT FEST", date(2026, 5, 10)) == date(2026, 5, 1)
     assert billing_month("NETFLIX.COM", date(2026, 5, 10)) == date(2026, 5, 1)
+
+
+def _net_worth_workbook(path, tabs):
+    """A sheet shaped like the user's: one tab per snapshot, grand total in the column-A
+    "Total" row's column D, plus an investments-only "Total" off to the right."""
+    import openpyxl
+    wb = openpyxl.Workbook()
+    wb.remove(wb.active)
+    for title, total in tabs:
+        ws = wb.create_sheet(title)
+        ws.append([None, None, "Initial Amount", "Current Amount", None, None, "Total", 1, 999])
+        ws.append(["HDFC", "Account", 50, 50])
+        ws.append(["Total", None, total - 5, total])
+    wb.create_sheet("Credits to the account").append(["Jullie"])
+    wb.save(path)
+    return path
+
+
+def test_net_worth_sheet_dates_tabs_and_reads_the_grand_total(tmp_path):
+    from app.ingestion.net_worth_sheet import read_net_worth_workbook
+    path = _net_worth_workbook(tmp_path / "Investment.xlsx", [
+        ("4th Dec", 100.0), ("12th Jan", 110.0), ("11 Apr19", 120.0), ("7th May", 130.0),
+        ("12Feb 2021", 140.0), ("5Oct22", 150.0), ("31July23", 160.0), ("6th Sept", 170.0),
+    ])
+    result = read_net_worth_workbook(str(path))
+    # years missing from a tab name come from the tab order, before and after "11 Apr19"
+    assert [(s.date, s.total, s.sheet_tab) for s in result.snapshots] == [
+        (date(2018, 12, 4), 100.0, "4th Dec"), (date(2019, 1, 12), 110.0, "12th Jan"),
+        (date(2019, 4, 11), 120.0, "11 Apr19"), (date(2019, 5, 7), 130.0, "7th May"),
+        (date(2021, 2, 12), 140.0, "12Feb 2021"), (date(2022, 10, 5), 150.0, "5Oct22"),
+        (date(2023, 7, 31), 160.0, "31July23"), (date(2023, 9, 6), 170.0, "6th Sept"),
+    ]
+    assert result.skipped == ["Credits to the account"]
+
+
+def test_net_worth_sheet_with_no_years_ends_in_the_past_year(tmp_path):
+    from app.ingestion.net_worth_sheet import read_net_worth_workbook
+    path = _net_worth_workbook(tmp_path / "nw.xlsx", [("19th May", 1.0), ("4th Dec", 2.0), ("9 Oct", 3.0)])
+    result = read_net_worth_workbook(str(path), today=date(2026, 10, 10))
+    assert [s.date for s in result.snapshots] == [date(2025, 5, 19), date(2025, 12, 4), date(2026, 10, 9)]
