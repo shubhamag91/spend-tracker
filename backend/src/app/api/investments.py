@@ -54,7 +54,8 @@ def platform_keywords(db: Session, label: str) -> list[str]:
 def apply_investment_rules(db: Session, mode: str = "real") -> int:
     """Tag bank-account transactions whose description matches any rule keyword as
     investments. Only turns the flag ON, so manual tags/untags are preserved.
-    Investments come from bank accounts, so card transactions are left alone."""
+    Investments come from bank accounts, so card transactions are left alone — and so
+    are card bill payments, which a broad keyword (INDMONEY) can also match."""
     keywords = [r.keyword.upper() for r in db.query(InvestmentRule).all()]
     bank_ids = _bank_account_ids(db)
     if not keywords or not bank_ids:
@@ -65,6 +66,7 @@ def apply_investment_rules(db: Session, mode: str = "real") -> int:
             Transaction.data_mode == mode,
             Transaction.account_id.in_(bank_ids),
             Transaction.is_investment == False,
+            Transaction.is_card_payment == False,
         )
         .all()
     )

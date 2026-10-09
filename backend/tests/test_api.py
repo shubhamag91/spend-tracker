@@ -896,3 +896,27 @@ def test_mark_credit_as_refund(client):
 
     client.patch(f"/api/transactions/{credit_id}/refund?is_refund=false")
     assert client.get("/api/analytics/summary?mode=real").json()["total_spend"] == 8000.0
+
+
+def test_investment_rule_skips_card_bill_payments(client):
+    """A broad rule keyword must not pull a card bill paid through the same app back
+    into investments."""
+    from datetime import date
+    from app.models.account import Account
+    db = TestingSession()
+    bank = Account(name="HDFC", type="bank"); db.add(bank); db.commit(); db.refresh(bank)
+    db.add_all([
+        Transaction(date=date(2026, 7, 15), amount=7264.13, transaction_type="debit",
+                    description="UPI/619670142034/From:x@oksbi/ To:indmoneycc.bdpg@hdfcbank/Pay",
+                    source="xls", data_mode="real", row_hash="ir1", account_id=bank.id, is_card_payment=True),
+        Transaction(date=date(2026, 7, 20), amount=100000.0, transaction_type="debit",
+                    description="141252344/INDMONEYPRIVATELIMIT", source="xls", data_mode="real",
+                    row_hash="ir2", account_id=bank.id),
+    ])
+    db.commit(); db.close()
+    r = client.post("/api/investment-rules", json={"keyword": "INDMONEY", "label": "Indian Stocks (INDmoney)"})
+    assert r.json()["tagged"] == 1
+    db = TestingSession()
+    flags = {t.amount: (t.is_investment, t.is_card_payment) for t in db.query(Transaction)}
+    db.close()
+    assert flags == {7264.13: (False, True), 100000.0: (True, False)}
