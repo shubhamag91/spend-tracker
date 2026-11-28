@@ -23,7 +23,6 @@ export default function Investments() {
   const isReturns = view === 'returns';
   const { data: invested, isLoading } = useInvestmentSummary(mode, dateRange, 'debit');
   const { data: returns } = useInvestmentSummary(mode, dateRange, 'credit');
-  const summary = isReturns ? returns : invested;  // active view drives the breakdown + list
   // ONE platform selection scopes the KPIs, the chart and the transaction list together
   // (null = all platforms). Set from the chart chips or by clicking a row in the breakdown.
   const [selectedPlatform, setSelectedPlatform] = useState<string | null>(null);
@@ -81,7 +80,20 @@ export default function Investments() {
     return <div className="flex items-center justify-center h-64"><LoadingSpinner size="lg" /></div>;
   }
 
-  const platforms = summary?.by_platform ?? [];
+  // By-platform rows show net invested (invested − returns), so merge both directions.
+  // A platform that only paid out (e.g. a matured loan) still gets a row, with a negative net.
+  const platforms = (() => {
+    const rows = new Map<string, { name: string; invested: number; returned: number; count: number }>();
+    const row = (name: string) => {
+      if (!rows.has(name)) rows.set(name, { name, invested: 0, returned: 0, count: 0 });
+      return rows.get(name)!;
+    };
+    for (const p of invested?.by_platform ?? []) { const r = row(p.name); r.invested += p.total; r.count += p.count; }
+    for (const p of returns?.by_platform ?? []) { const r = row(p.name); r.returned += p.total; r.count += p.count; }
+    return [...rows.values()]
+      .map((r) => ({ ...r, net: r.invested - r.returned }))
+      .sort((a, b) => b.net - a.net);
+  })();
 
   return (
     <div className="space-y-5">
@@ -200,7 +212,8 @@ export default function Investments() {
         <div className="space-y-5">
         {platforms.length > 0 && (
           <div className="bg-white rounded-xl border border-slate-200 p-5 h-fit">
-            <h2 className="font-semibold text-slate-800 mb-2">By platform <span className="text-xs font-normal text-slate-400">· click to filter</span></h2>
+            <h2 className="font-semibold text-slate-800">By platform <span className="text-xs font-normal text-slate-400">· click to filter</span></h2>
+            <p className="text-xs text-slate-400 mb-2">Net invested = invested − returns</p>
             <div className="space-y-0.5">
               {platforms.map((p) => {
                 const active = selectedPlatform === p.name;
@@ -208,10 +221,15 @@ export default function Investments() {
                   <button
                     key={p.name}
                     onClick={() => selectPlatform(p.name)}
-                    className={`w-full flex items-center justify-between gap-3 text-sm rounded-lg px-2 py-1.5 transition-colors ${active ? 'bg-indigo-50 ring-1 ring-indigo-200' : 'hover:bg-slate-50'}`}
+                    className={`w-full flex items-start justify-between gap-3 text-sm text-left rounded-lg px-2 py-1.5 transition-colors ${active ? 'bg-indigo-50 ring-1 ring-indigo-200' : 'hover:bg-slate-50'}`}
                   >
                     <span className="text-slate-700 font-medium truncate">{p.name} <span className="text-slate-400 font-normal">· {p.count}×</span></span>
-                    <span className="text-slate-800 font-semibold whitespace-nowrap">{formatCurrency(p.total)}</span>
+                    <span className="text-right whitespace-nowrap">
+                      <span className={`block font-semibold ${p.net < 0 ? 'text-[#5cc99e]' : 'text-slate-800'}`}>{formatCurrency(p.net)}</span>
+                      <span className="block text-[11px] text-slate-400">
+                        <span className="text-indigo-700">{formatCurrency(p.invested)}</span> in · <span className="text-[#5cc99e]">{formatCurrency(p.returned)}</span> out
+                      </span>
+                    </span>
                   </button>
                 );
               })}
