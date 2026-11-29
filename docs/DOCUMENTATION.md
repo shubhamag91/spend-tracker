@@ -529,7 +529,13 @@ Categories API (cache invalidated on change).
   throwaway temp paths, so this only applies to watched-folder drops.
 
 ### Demo mode
-`app/demo/generator.py` creates synthetic transactions under `data_mode='demo'`.
+`app/demo/generator.py` creates ~13 months of synthetic transactions under
+`data_mode='demo'`, always ending today. It's rebuilt on startup whenever the newest
+demo row is more than a few days old (or was made by an older generator), so recent
+date filters never go empty. Rows are written as statement lines on the user's own
+accounts (bank rows on bank accounts, card charges on cards) and go through the
+normal `normalize_and_insert`, so card bills, own-account transfers, tax, refunds and
+investments are classified by the real rules. Recurring cash expenses are added too.
 Every query takes `?mode=demo|real` → a `WHERE data_mode = ?` clause; the server
 is stateless. The frontend Zustand store includes `mode` in every query key.
 
@@ -625,7 +631,7 @@ cd frontend
 npm install
 npm run dev
 
-# Optional: generate demo data
+# Optional: rebuild demo data now (it's also rebuilt on startup when stale)
 curl -X POST http://localhost:8000/api/demo/generate
 ```
 

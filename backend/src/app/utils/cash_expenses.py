@@ -58,7 +58,10 @@ def sync_cash_expenses(db: Session, mode: str = "real") -> int:
             d = date(y, m, day)
             if d < start or d > end:
                 continue
-            rh = row_hash(str(d), e.amount, e.name, cash.id)
+            # row_hash is unique across modes, so a demo row needs its own key or it
+            # collides with the real one (real keys stay as they were)
+            key = e.name if mode == "real" else f"{e.name}#{mode}"
+            rh = row_hash(str(d), e.amount, key, cash.id)
             if db.query(Transaction).filter(Transaction.row_hash == rh).first():
                 continue
             db.add(Transaction(

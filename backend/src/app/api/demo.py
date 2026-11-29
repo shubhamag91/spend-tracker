@@ -9,8 +9,9 @@ router = APIRouter(prefix="/demo", tags=["demo"])
 
 @router.post("/generate")
 def generate(db: Session = Depends(get_db)):
+    """Rebuild demo data from scratch, ending today."""
     count = generate_demo_data(db)
-    return {"message": f"Demo data ready", "transaction_count": count}
+    return {"message": "Demo data ready", "transaction_count": count}
 
 
 @router.delete("/clear", status_code=204)

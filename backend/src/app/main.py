@@ -12,6 +12,7 @@ from app.models import Account, Category, InvestmentRule, NetWorthSnapshot, Tran
 from app.migrations import run_migrations
 from app.api import accounts, categories, transactions, analytics, uploads, demo, investments, net_worth, subscriptions, cash_expenses
 from app.utils.cash_expenses import sync_cash_expenses
+from app.demo.generator import ensure_demo_data
 from app.categorization.rules import DEFAULT_CATEGORIES
 from app.watcher.file_watcher import start_watcher
 
@@ -49,6 +50,7 @@ async def lifespan(app: FastAPI):
         _seed_categories(db)
         _seed_subscription_rules(db)
         sync_cash_expenses(db)   # materialise recurring cash expenses through today
+        ensure_demo_data(db)     # rebuild demo data when it has fallen behind today
     finally:
         db.close()
     start_watcher(settings.watched_folder)

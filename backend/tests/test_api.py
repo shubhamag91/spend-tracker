@@ -264,6 +264,40 @@ def test_demo_generate_and_clear(client):
     assert r4.json()["total"] == 0
 
 
+def test_demo_data_is_current_and_spread_across_accounts():
+    from datetime import date, timedelta
+    from app.models.account import Account
+    from app.demo.generator import generate_demo_data, is_demo_stale
+
+    db = TestingSession()
+    bank1, bank2 = Account(name="Bank A", type="bank"), Account(name="Bank B", type="bank")
+    card = Account(name="Card X", type="card", issuer="HDFC")
+    db.add_all([bank1, bank2, card])
+    db.commit()
+    try:
+        generate_demo_data(db)
+        demo = db.query(Transaction).filter(Transaction.data_mode == "demo")
+        # runs up to this week, so "This Month" / "Last 30 Days" aren't empty
+        assert max(t.date for t in demo) >= date.today() - timedelta(days=7)
+        assert not is_demo_stale(db)
+        # every account gets rows, so the account picker works in demo mode
+        assert {t.account_id for t in demo} >= {bank1.id, bank2.id, card.id}
+        # classified by the real rules: card bills, own-account transfers, tax, investments
+        assert demo.filter(Transaction.is_card_payment == True).count() > 0  # noqa: E712
+        assert demo.filter(Transaction.is_internal_transfer == True).count() > 0  # noqa: E712
+        assert demo.filter(Transaction.is_tax == True).count() > 0  # noqa: E712
+        assert demo.filter(Transaction.is_investment == True).count() > 0  # noqa: E712
+        # a rebuild replaces the old set rather than adding to it
+        first = demo.count()
+        generate_demo_data(db)
+        assert demo.count() == first
+    finally:
+        db.query(Transaction).filter(Transaction.data_mode == "demo").delete()
+        db.query(Account).delete()
+        db.commit()
+        db.close()
+
+
 def test_accounts_crud(client):
     # empty to start
     assert client.get("/api/accounts").json() == []
