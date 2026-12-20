@@ -306,6 +306,7 @@ def test_refund_classification():
         assert card(d), d
     assert bank("REV:UPI/662328744075/ From:XXXXXX7369@yescred/To:planirudh@ybl")
     assert bank("UPI-IRCTC CF-IRCTC.CF@HDFCBANK-HDFC0000001-101925172681-UPI REFUND")
+    assert bank("UPI CR ADJ :665023610376:U2:11-10-2026")             # Yes Bank reversal
     assert not bank("ACH C- OIL AND NATURAL GAS-2049597")            # a dividend is income
     assert not bank("NEFT CR-ITD INCOME TAX REFUND-SHUBHAM AGARWAL")  # a tax refund isn't spend coming back
     assert not is_refund("TUI MALAYSIAKUALA LUMPUR", "debit", is_card_source=True)

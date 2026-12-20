@@ -14,7 +14,8 @@ payment wording and everything else that isn't cashback is a refund. Merchant
 refunds can't be matched by keyword at all — HDFC prints just the merchant name.
 
 On a bank account only an explicitly-labelled refund qualifies (`REV:UPI/…`,
-`… UPI REFUND`); other credits stay income.
+`… UPI REFUND`, Yes Bank's `UPI CR ADJ :<utr>:…` reversal of a failed payment);
+other credits stay income.
 """
 from __future__ import annotations
 import re
@@ -23,7 +24,7 @@ from app.utils.taxes import is_tax
 
 # How issuers narrate a bill payment landing on the card itself.
 _CARD_SIDE_PAYMENT = ("PAYMENT RECEIVED", "THANK YOU", "BBPS", "AUTOPAY", "AUTO DEBIT", "NEFT", "IMPS")
-_BANK_REFUND = re.compile(r"^\s*REV[:/-]|REFUND", re.IGNORECASE)
+_BANK_REFUND = re.compile(r"^\s*REV[:/-]|REFUND|UPI CR ADJ", re.IGNORECASE)
 
 
 def is_cashback(description: str) -> bool:
